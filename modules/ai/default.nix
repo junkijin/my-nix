@@ -9,8 +9,8 @@
 
       # Model
       defaultProvider = "anthropic";
-      defaultModel = "claude-fable-5-2";
-      defaultThinkingLevel = "high";
+      defaultModel = "claude-opus-5-5";
+      defaultThinkingLevel = "medium";
       enabledModels = [
         "anthropic/claude-fable-5-2:high"
         "anthropic/claude-opus-5-5:medium"
