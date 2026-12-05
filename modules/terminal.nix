@@ -1,6 +1,37 @@
-{ pkgs, ... }:
-
 {
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  ghosttyThemes = "${config.programs.ghostty.package}/Applications/Ghostty.app/Contents/Resources/ghostty/themes";
+
+  # Rex reads Ghostty-format themes; reuse the ones Ghostty ships.
+  rexThemes = [
+    "Gruvbox Dark"
+    "Gruvbox Light"
+  ];
+in
+{
+  # Rex. The server reads ~/.config/rex; apply with `rex config reload`.
+  xdg.configFile =
+    lib.genAttrs' rexThemes (
+      name: lib.nameValuePair "rex/themes/${name}" { source = "${ghosttyThemes}/${name}"; }
+    )
+    // {
+      "rex/init.lua".text = ''
+        -- smart-splits.nvim (backend-rex, modules/editor/smart-splits-backend-rex)
+        -- ctrl+hjkl moves focus and alt+hjkl resizes panes. In a pane where
+        -- Neovim has claimed the keys, and when no pane lies that way, the key
+        -- goes to the terminal instead.
+        dofile("${./editor/smart-splits-backend-rex/rex/smart_splits.lua}").setup({
+          resize_amount = 3,
+        })
+      '';
+    };
+
   programs.ghostty = {
     enable = true;
     package = pkgs.ghostty-bin;

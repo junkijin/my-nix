@@ -1,4 +1,4 @@
-# Splits, tabs, and Ghostty panes.
+# Splits, tabs, and Rex/Ghostty panes.
 {
   inputs,
   lib,
@@ -34,24 +34,42 @@
             src = inputs.smart-splits-backend-ghostty;
             dependencies = [ vfinal.smart-splits-nvim ];
           };
+
+          # Local backend for the Rex terminal, modelled on backend-ghostty.
+          # Its rex/smart_splits.lua is also loaded by the Rex config
+          # (modules/terminal.nix).
+          smart-splits-backend-rex = final.vimUtils.buildVimPlugin {
+            pname = "smart-splits-backend-rex";
+            version = "0-local";
+            src = ./smart-splits-backend-rex;
+            dependencies = [ vfinal.smart-splits-nvim ];
+          };
         }
       );
     })
   ];
 
   # `pkgs` is nixvim's Nixpkgs, with the overlay above applied.
-  extraPlugins = [ pkgs.vimPlugins.smart-splits-backend-ghostty ];
+  extraPlugins = with pkgs.vimPlugins; [
+    smart-splits-backend-rex
+    smart-splits-backend-ghostty
+  ];
 
   opts.splitright = true;
 
   plugins.smart-splits = {
     enable = true;
     settings = {
-      mux.backend = "smart-splits-backend-ghostty";
+      # First backend whose detect() passes wins: Rex sets $REX_BLOCK.
+      mux.backend = [
+        "smart-splits-backend-rex"
+        "smart-splits-backend-ghostty"
+      ];
       move.at_edge = "stop";
     };
-    # The backend must be configured before smart-splits resolves it.
+    # Backends must be configured before smart-splits resolves them.
     luaConfig.pre = ''
+      require("smart-splits-backend-rex").setup({})
       require("smart-splits-backend-ghostty").setup({})
     '';
   };
