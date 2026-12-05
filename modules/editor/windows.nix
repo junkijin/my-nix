@@ -69,7 +69,11 @@
     };
     # Backends must be configured before smart-splits resolves them.
     luaConfig.pre = ''
-      require("smart-splits-backend-rex").setup({})
+      require("smart-splits-backend-rex").setup({
+        -- byteCompileLua turns the plugin's copy into LuaJIT bytecode, which
+        -- Rex's Lua 5.1 can't run. This is the same file the Rex config loads.
+        script = "${./smart-splits-backend-rex/rex/smart_splits.lua}",
+      })
       require("smart-splits-backend-ghostty").setup({})
     '';
   };

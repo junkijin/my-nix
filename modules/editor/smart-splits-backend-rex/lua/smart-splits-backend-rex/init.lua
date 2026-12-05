@@ -20,6 +20,10 @@ local defaults = {
   claims_dir = vim.fs.joinpath(vim.env.HOME or '', '.local/state/smart-splits-backend-rex/claims'),
   -- Milliseconds to wait for each `rex do` call.
   timeout = 500,
+  -- Lua source run by `rex do`. nil: the plugin's rex/smart_splits.lua.
+  -- Point it elsewhere if the plugin is byte-compiled (e.g. nixvim's
+  -- performance.byteCompileLua): Rex's Lua 5.1 can't load LuaJIT bytecode.
+  script = nil,
 }
 
 M.config = vim.deepcopy(defaults)
@@ -30,7 +34,11 @@ function M.setup(opts)
 end
 
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))))
-M.script = vim.fs.joinpath(root, 'rex', 'smart_splits.lua')
+M.bundled_script = vim.fs.joinpath(root, 'rex', 'smart_splits.lua')
+
+function M.script()
+  return M.config.script or M.bundled_script
+end
 
 local function rex_bin()
   if M.config.rex_bin then
@@ -137,12 +145,17 @@ local function call(args)
   local ok, result = pcall(function()
     return vim
       .system(
-        { rex_bin(), 'do', '-b', vim.env.REX_BLOCK, M.script, '--args', vim.json.encode(args) },
+        { rex_bin(), 'do', '-b', vim.env.REX_BLOCK, M.script(), '--args', vim.json.encode(args) },
         { text = true, timeout = M.config.timeout }
       )
       :wait()
   end)
   if not ok or result.code ~= 0 then
+    require('smart-splits.log').debug(
+      'backend-rex: %s failed: %s',
+      args.op,
+      ok and vim.trim(result.stderr or '') or tostring(result)
+    )
     return false
   end
   local decoded_ok, decoded = pcall(vim.json.decode, result.stdout or '')

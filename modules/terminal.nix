@@ -15,7 +15,7 @@ let
   ];
 in
 {
-  # Rex. The server reads ~/.config/rex; apply with `rex config reload`.
+  # Rex. The server reads ~/.config/rex but doesn't watch it, so reload on change.
   xdg.configFile =
     lib.genAttrs' rexThemes (
       name: lib.nameValuePair "rex/themes/${name}" { source = "${ghosttyThemes}/${name}"; }
@@ -29,6 +29,12 @@ in
         dofile("${./editor/smart-splits-backend-rex/rex/smart_splits.lua}").setup({
           resize_amount = 3,
         })
+      '';
+      "rex/init.lua".onChange = ''
+        rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+        if [ -x "$rex" ]; then
+          run "$rex" config reload || true
+        fi
       '';
     };
 

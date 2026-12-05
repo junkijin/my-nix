@@ -15,10 +15,21 @@ function M.report()
     return
   end
 
-  if vim.fn.filereadable(backend.script) == 1 then
-    vim.health.ok('Rex script: ' .. backend.script)
+  local script = backend.script()
+  local f = io.open(script, 'rb')
+  if not f then
+    vim.health.error('Rex script missing: ' .. script)
   else
-    vim.health.error('Rex script missing: ' .. backend.script)
+    local head = f:read(1)
+    f:close()
+    if head == '\27' then
+      vim.health.error(
+        'Rex script is LuaJIT bytecode, which Rex cannot load: ' .. script,
+        { 'set `script` to the plugin source, outside byte-compiled plugins' }
+      )
+    else
+      vim.health.ok('Rex script: ' .. script)
+    end
   end
 
   if backend.detect() then
