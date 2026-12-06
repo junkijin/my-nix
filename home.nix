@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ ... }:
 
 {
   imports = [
@@ -12,9 +12,6 @@
     ./modules/pi
     ./modules/rex.nix
   ];
-
-  # Node.js (LTS), which also provides npm and npx.
-  home.packages = [ pkgs.nodejs ];
 
   # This value determines the Home Manager release that your configuration is
   # compatible with. This helps avoid breakage when a new Home Manager release

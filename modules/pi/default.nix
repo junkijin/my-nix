@@ -1,11 +1,5 @@
 # Pi coding agent: installation, the model and what it receives, and the TUI.
-{ pkgs, ... }:
-
 {
-  # Claude Code CLI, which pi-claude-code (below) routes Claude requests through.
-  # Unfree; allowed in configuration.nix.
-  home.packages = [ pkgs.claude-code ];
-
   programs.pi-coding-agent = {
     enable = true;
 
@@ -14,12 +8,12 @@
       enableInstallTelemetry = false;
 
       # Model
-      defaultProvider = "claude-code";
+      defaultProvider = "anthropic";
       defaultModel = "claude-opus-5-5";
       defaultThinkingLevel = "medium";
       enabledModels = [
-        "claude-code/claude-fable-5-2:high"
-        "claude-code/claude-opus-5-5:medium"
+        "anthropic/claude-fable-5-2:high"
+        "anthropic/claude-opus-5-5:medium"
         "xai/grok-4.7:high"
       ];
 
@@ -34,12 +28,6 @@
       showHardwareCursor = true;
 
       themes = [ ./themes/gruvbox-dark-medium.json ];
-
-      packages = [
-        # Provider: use the Claude Pro/Max subscription through Claude Code
-        # (`claude -p`). Needs `claude auth login`.
-        "git:github.com/earendil-works/pi-claude-code"
-      ];
 
       extensions = [
         # For leaving Pi to work unattended: keep the Mac awake while the agent
