@@ -37,7 +37,7 @@
 
           # Local backend for the Rex terminal, modelled on backend-ghostty.
           # Its rex/smart_splits.lua is also loaded by the Rex config
-          # (modules/terminal.nix).
+          # (modules/rex.nix).
           smart-splits-backend-rex = final.vimUtils.buildVimPlugin {
             pname = "smart-splits-backend-rex";
             version = "0-local";

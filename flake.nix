@@ -4,7 +4,7 @@
     nixvim.url = "github:nix-community/nixvim";
 
     # Neovim plugin sources added to nixvim's Nixpkgs via `nixpkgs.overlays`
-    # (modules/editor/windows.nix).
+    # (modules/neovim/windows.nix).
     smart-splits = {
       url = "github:smart-splits-nvim/smart-splits.nvim";
       flake = false;

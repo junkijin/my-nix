@@ -7,6 +7,9 @@
   programs.nixvim = {
     enable = true;
 
+    # Sets EDITOR and VISUAL to nvim.
+    defaultEditor = true;
+
     # nixvim modules don't receive Home Manager's `extraSpecialArgs`.
     _module.args = { inherit inputs; };
 
