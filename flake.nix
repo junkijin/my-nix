@@ -23,12 +23,24 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Homebrew installation (modules/homebrew.nix), with taps pinned here.
+    nix-homebrew.url = "github:zhaofengli/nix-homebrew";
+    homebrew-core = {
+      url = "github:homebrew/homebrew-core";
+      flake = false;
+    };
+    homebrew-cask = {
+      url = "github:homebrew/homebrew-cask";
+      flake = false;
+    };
   };
 
   outputs =
     inputs@{
       nix-darwin,
       home-manager,
+      nix-homebrew,
       nixvim,
       ...
     }:
@@ -38,6 +50,8 @@
       darwinConfigurations."Junkis-MacBook-Pro" = nix-darwin.lib.darwinSystem {
         modules = [
           ./configuration.nix
+          nix-homebrew.darwinModules.nix-homebrew
+          ./modules/homebrew.nix
           home-manager.darwinModules.home-manager
           {
             home-manager.useGlobalPkgs = true;

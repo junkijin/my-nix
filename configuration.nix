@@ -11,7 +11,7 @@
   # Enable alternative shell support in nix-darwin.
   programs.fish.enable = true;
 
-  # Set primary user for homebrew
+  # Set primary user for homebrew (modules/homebrew.nix)
   system.primaryUser = "junkijin";
 
   # Set Git commit hash for darwin-version.
