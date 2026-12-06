@@ -17,6 +17,9 @@
         "xai/grok-4.7:high"
       ];
 
+      # Tools: drop read; bash reads text and view_image (below) takes over images.
+      defaultTools = [ "-read" ];
+
       # TUI
       theme = "gruvbox-dark-medium";
       quietStartup = "header";
