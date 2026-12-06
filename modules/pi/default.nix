@@ -18,8 +18,6 @@
       defaultModel = "claude-opus-5-5";
       defaultThinkingLevel = "medium";
       enabledModels = [
-        "anthropic/claude-fable-5-2:high"
-        "anthropic/claude-opus-5-5:medium"
         "claude-code/claude-fable-5-2:high"
         "claude-code/claude-opus-5-5:medium"
         "xai/grok-4.7:high"
