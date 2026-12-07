@@ -51,6 +51,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerProvider(PROVIDER, {
+    name: "Claude Agent SDK",
     baseUrl: PROVIDER,
     apiKey: "not-used",
     api: PROVIDER,
