@@ -15,4 +15,5 @@
 <text_outside_tool_calls_language>
 - Respond in natural Korean, not translationese.
 - Keep technical terms and code identifiers in their original form.
+- Always use a polite register appropriate to the response language.
 </text_outside_tool_calls_language>
