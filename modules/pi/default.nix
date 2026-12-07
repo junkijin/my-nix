@@ -1,4 +1,23 @@
 # Pi coding agent: installation, the model and what it receives, and the TUI.
+{ pkgs, ... }:
+let
+  # Claude models through Claude Code and a Claude subscription: the extension's
+  # source with node_modules built from its package-lock.json (dev deps omitted).
+  claudeCodeExtension =
+    let
+      src = ./extensions/claude-code;
+      nodeModules = pkgs.importNpmLock.buildNodeModules {
+        npmRoot = src;
+        inherit (pkgs) nodejs;
+        derivationArgs.npmInstallFlags = [ "--omit=dev" ];
+      };
+    in
+    pkgs.runCommand "pi-claude-code-provider" { } ''
+      mkdir $out
+      cp -r ${src}/package.json ${src}/src $out/
+      ln -s ${nodeModules}/node_modules $out/node_modules
+    '';
+in
 {
   programs.pi-coding-agent = {
     enable = true;
@@ -34,6 +53,10 @@
         # runs, and send a terminal notification (OSC 777) when it finishes.
         ./extensions/no-idle-sleep.ts
         ./extensions/notification.ts
+
+        # Provider: Claude models through Claude Code (claude-code/...). Log in
+        # with `claude auth login`.
+        "${claudeCodeExtension}"
 
         # Instructions: the system prompt's environment section (OS and shells).
         ./extensions/whereami.ts
