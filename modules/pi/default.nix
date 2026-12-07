@@ -3,23 +3,23 @@
 let
   # Claude models through Claude Code and a Claude subscription: the extension's
   # source with node_modules built from its package-lock.json (dev deps omitted).
-  claudeCodeExtension =
+  claudeAgentSdkExtension =
     let
-      src = ./extensions/claude-code;
+      src = ./extensions/claude-agent-sdk;
       nodeModules = pkgs.importNpmLock.buildNodeModules {
         npmRoot = src;
         inherit (pkgs) nodejs;
         derivationArgs.npmInstallFlags = [ "--omit=dev" ];
       };
     in
-    pkgs.runCommand "pi-claude-code-provider" { } ''
+    pkgs.runCommand "pi-claude-agent-sdk" { } ''
       mkdir $out
       cp -r ${src}/package.json ${src}/src $out/
       ln -s ${nodeModules}/node_modules $out/node_modules
     '';
 in
 {
-  # Claude Code CLI, for `claude auth login` used by the claude-code extension.
+  # Claude Code CLI, for `claude auth login` used by the claude-agent-sdk extension.
   # Unfree; allowed in configuration.nix.
   home.packages = [ pkgs.claude-code ];
 
@@ -61,9 +61,9 @@ in
         ./extensions/no-idle-sleep.ts
         ./extensions/notification.ts
 
-        # Provider: Claude models through Claude Code (claude-code/...). Log in
-        # with `claude auth login`.
-        "${claudeCodeExtension}"
+        # Provider: Claude models through Claude Code (claude-agent-sdk/...).
+        # Log in with `claude auth login`.
+        "${claudeAgentSdkExtension}"
 
         # Instructions: the system prompt's environment section (OS and shells).
         ./extensions/whereami.ts

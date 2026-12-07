@@ -19,7 +19,7 @@ import {
   type Model,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { SYNTHETIC_MODEL, TOOL_PREFIX } from "./convert.ts";
+import { SYNTHETIC_MODEL } from "./convert.ts";
 
 type Block = AssistantMessage["content"][number];
 /** One event of the API's message stream, and the message it adds up to. */
@@ -107,10 +107,7 @@ export class Turn {
   /** A tool Claude Code will answer itself: a name we do not serve. Showing
    *  it to pi would run a call Claude Code never waits for. */
   private piToolName(name: string): string | undefined {
-    const piName = name.startsWith(TOOL_PREFIX)
-      ? name.slice(TOOL_PREFIX.length)
-      : undefined;
-    return piName && this.offeredTools.has(piName) ? piName : undefined;
+    return this.offeredTools.has(name) ? name : undefined;
   }
 
   private usage(usage: UsageUpdate | undefined): void {

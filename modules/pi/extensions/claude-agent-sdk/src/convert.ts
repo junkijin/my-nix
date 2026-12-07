@@ -22,9 +22,9 @@ import type {
   ToolResultBlock,
 } from "./transcript.ts";
 
-export const PROVIDER = "claude-code";
+export const PROVIDER = "claude-agent-sdk";
+/** Claude Code offers the server's tools under their own names (see CLAUDE_AGENT_SDK_MCP_NO_PREFIX in cc.ts). */
 export const MCP_SERVER = "pi";
-export const TOOL_PREFIX = `mcp__${MCP_SERVER}__`;
 
 /** What Claude Code tells the model when it resumes a session that ends at a
  *  tool result and we gave it nothing else to say. Not part of pi's history. */
@@ -155,7 +155,7 @@ function assistantBlocks(message: AssistantMessage, model: string): Block[] {
       blocks.push({
         type: "tool_use",
         id: sanitizeId(block.id),
-        name: `${TOOL_PREFIX}${block.name}`,
+        name: block.name,
         input: block.arguments ?? {},
       });
     }
@@ -321,6 +321,12 @@ export function recordedUnits(entries: readonly Entry[]): Recorded[] {
   return units;
 }
 
+const callNames = (step: Step) =>
+  step.blocks
+    .filter((block) => block.type === "tool_use")
+    .map((block) => block.name)
+    .join();
+
 /** Whether Claude Code holds what pi holds. Tool results are compared loosely
  *  where Claude Code is known to store its own rendering: a placeholder for an
  *  empty result, and a preview plus a file path for an oversized one. */
@@ -333,10 +339,13 @@ export function sameUnit(pi: Unit, recorded: Unit): boolean {
       pi.images === recorded.images
     );
   }
+  // The names too: a session from when the tools carried a server prefix is
+  // not what pi holds now.
   if (
     pi.id !== recorded.id ||
     pi.text !== recorded.text ||
-    pi.calls.join() !== recorded.calls.join()
+    pi.calls.join() !== recorded.calls.join() ||
+    callNames(pi) !== callNames(recorded)
   )
     return false;
   return pi.calls.every((id) => {

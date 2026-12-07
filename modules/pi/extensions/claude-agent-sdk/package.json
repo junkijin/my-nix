@@ -1,5 +1,5 @@
 {
-  "name": "pi-claude-code-provider",
+  "name": "pi-claude-agent-sdk",
   "private": true,
   "version": "0.1.0",
   "description": "Claude models in pi through Claude Code and a Claude subscription.",

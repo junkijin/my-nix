@@ -25,8 +25,6 @@ export interface SessionState {
   ccSessionId: string;
   cwd: string;
   model: string;
-  /** Claude Code records the system prompt with the session and keeps using it. */
-  promptDigest: string;
   /** False for a session inherited from a forked pi session: its transcript belongs to the parent. */
   owned: boolean;
 }
@@ -105,8 +103,7 @@ export async function reconcile(
   const usable =
     previous !== null &&
     previous.cwd === want.cwd &&
-    previous.model === want.model &&
-    previous.promptDigest === want.promptDigest;
+    previous.model === want.model;
   const reusable = usable ? previous : null;
   const { entries, torn } = reusable
     ? transcripts.read(reusable.ccSessionId)

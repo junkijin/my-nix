@@ -31,7 +31,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createHash, randomUUID } from "node:crypto";
-import { baseQueryOptions, resumeEnv } from "./cc.ts";
+import { baseQueryOptions, isSlashText, resumeEnv } from "./cc.ts";
 import { mcpResult, piUnits, type Unit, type UserUnit } from "./convert.ts";
 import { reconcile, type Transcripts } from "./reconcile.ts";
 import { cwdFor, debug, loadState, saveState } from "./state.ts";
@@ -348,11 +348,7 @@ async function startQuery(
 
   const piSessionId = options?.sessionId;
   const cwd = cwdFor(piSessionId);
-  const want = {
-    cwd,
-    model: model.id,
-    promptDigest: digest(call.systemPrompt ?? ""),
-  };
+  const want = { cwd, model: model.id };
   const transcripts: Transcripts = {
     read: (sessionId) => readSession(sessionFile(sessionId, cwd)),
     add: (sessionId, entries) =>
@@ -378,14 +374,16 @@ async function startQuery(
 
   // A history that ends at a tool result is resumed as an interrupted turn,
   // with the user's message as the text to resume it with. That text travels
-  // in the environment, so images and very long messages cannot go that way
-  // and are sent as an ordinary prompt.
+  // in the environment and is read as typed input, so images, very long
+  // messages and text that begins with a slash cannot go that way and are sent
+  // as an ordinary prompt.
   const tail = history.at(-1);
   const endsAtToolResult = tail?.kind === "step" && tail.calls.length > 0;
   const resumeTurn =
     endsAtToolResult &&
     !prompt?.images &&
-    (prompt?.text.length ?? 0) < MAX_RESUME_PROMPT_CHARS;
+    (prompt?.text.length ?? 0) < MAX_RESUME_PROMPT_CHARS &&
+    !(prompt && isSlashText(prompt.text));
   const stdin = resumeTurn ? undefined : (prompt?.content ?? "Continue.");
   debug("cold", live.key, plan, {
     session: state.ccSessionId,
@@ -399,8 +397,7 @@ async function startQuery(
       cwd,
       model,
       systemPrompt: call.systemPrompt,
-      reasoning: options?.reasoning,
-      env: options?.env,
+      options,
       resume: resumeTurn ? resumeEnv(prompt?.text) : undefined,
       stderr: live.appendStderr,
     }),
@@ -434,14 +431,13 @@ async function oneShot(
     (unit) => unit.kind === "user",
   );
   if (!prompt)
-    throw new Error("claude-code: a one-off call needs a user message");
+    throw new Error("claude-agent-sdk: a one-off call needs a user message");
   const sdkOptions: Options = {
     ...baseQueryOptions({
       cwd: cwdFor(options?.sessionId),
       model,
       systemPrompt: call.systemPrompt,
-      reasoning: options?.reasoning,
-      env: options?.env,
+      options,
       stderr: live.appendStderr,
     }),
     persistSession: false,

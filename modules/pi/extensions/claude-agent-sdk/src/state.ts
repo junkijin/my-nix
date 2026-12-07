@@ -25,7 +25,6 @@ const POINTER_FIELDS = {
   ccSessionId: "string",
   cwd: "string",
   model: "string",
-  promptDigest: "string",
   piSessionId: "string",
 } satisfies { [Field in keyof Pointer]: "string" };
 
@@ -59,8 +58,14 @@ export function bindSession(
   if (states.has(piSessionId)) return;
   const pointer = entries.findLast(isPointerEntry)?.data;
   if (!pointer) return void states.set(piSessionId, null);
-  const { piSessionId: writer, ...state } = pointer;
-  states.set(piSessionId, { ...state, owned: writer === piSessionId });
+  // Field by field: an entry from an earlier version carries more than these.
+  const { ccSessionId, cwd: sessionCwd, model, piSessionId: writer } = pointer;
+  states.set(piSessionId, {
+    ccSessionId,
+    cwd: sessionCwd,
+    model,
+    owned: writer === piSessionId,
+  });
 }
 
 export function unbindSession(piSessionId: string): void {
