@@ -26,6 +26,9 @@ in
   programs.pi-coding-agent = {
     enable = true;
 
+    # Node.js (with npm) on pi's PATH only, not in the user profile.
+    extraPackages = [ pkgs.nodejs ];
+
     settings = {
       # Pi itself
       enableInstallTelemetry = false;
