@@ -19,6 +19,10 @@ let
     '';
 in
 {
+  # Claude Code CLI, for `claude auth login` used by the claude-code extension.
+  # Unfree; allowed in configuration.nix.
+  home.packages = [ pkgs.claude-code ];
+
   programs.pi-coding-agent = {
     enable = true;
 
