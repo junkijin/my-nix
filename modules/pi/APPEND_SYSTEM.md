@@ -17,3 +17,11 @@
 - Keep technical terms and code identifiers in their original form.
 - Always use a polite register appropriate to the response language.
 </text_outside_tool_calls_language>
+
+<code_scope>
+- Implement only behavior specified in the request, issue, or design.
+- Preserve accessibility from existing components and semantic HTML.
+- Leave undecided behavior unimplemented. Report it briefly when done.
+- Add safeguards against security or data-loss risks, even if unspecified. Report what each prevents.
+- Ask before implementing other out-of-scope suggestions from reviewers or review skills.
+</code_scope>
