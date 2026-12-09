@@ -72,8 +72,10 @@ in
         ./extensions/exa.ts
         ./extensions/view-image.ts
 
-        # TUI: the footer.
+        # TUI: the footer, and a chat notice while /new, /resume, /fork or
+        # /reload waits for the old session to shut down (e.g. MCP servers).
         ./extensions/footer.ts
+        ./extensions/cleaning-indicator.ts
 
         # Fixes for `showHardwareCursor`: hide the drawn cursor next to the
         # terminal cursor, and give the settings search input a cursor.
