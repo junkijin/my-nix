@@ -34,13 +34,12 @@ in
       enableInstallTelemetry = false;
 
       # Model
-      defaultProvider = "anthropic";
+      defaultProvider = "claude-agent-sdk";
       defaultModel = "claude-opus-5-5";
       defaultThinkingLevel = "medium";
       enabledModels = [
-        "anthropic/claude-fable-5-2:high"
-        "anthropic/claude-opus-5-5:medium"
-        "xai/grok-4.7:high"
+        "claude-agent-sdk/claude-fable-5-2:high"
+        "claude-agent-sdk/claude-opus-5-5:medium"
       ];
 
       # Tools: drop read; bash reads text and view_image (below) takes over images.
