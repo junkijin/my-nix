@@ -34,7 +34,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { baseQueryOptions, isSlashText, resumeEnv } from "./cc.ts";
 import { mcpResult, piUnits, type Unit, type UserUnit } from "./convert.ts";
 import { reconcile, type Transcripts } from "./reconcile.ts";
-import { cwdFor, debug, loadState, saveState } from "./state.ts";
+import {
+  cwdFor,
+  debug,
+  loadState,
+  saveState,
+  toolShellFor,
+} from "./state.ts";
 import { createToolServer, servable, type ServableTool } from "./tools.ts";
 import {
   appendSession,
@@ -399,6 +405,7 @@ async function startQuery(
       systemPrompt: call.systemPrompt,
       options,
       resume: resumeTurn ? resumeEnv(prompt?.text) : undefined,
+      toolShell: toolShellFor(piSessionId),
       stderr: live.appendStderr,
     }),
     ...(tools.length
@@ -438,6 +445,7 @@ async function oneShot(
       model,
       systemPrompt: call.systemPrompt,
       options,
+      toolShell: toolShellFor(options?.sessionId),
       stderr: live.appendStderr,
     }),
     persistSession: false,

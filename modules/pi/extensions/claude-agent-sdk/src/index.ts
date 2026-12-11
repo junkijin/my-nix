@@ -14,8 +14,11 @@
 //   state.ts      which Claude Code session a pi session uses, kept in the pi session; debug log
 import { registerApiProvider } from "@earendil-works/pi-ai/compat";
 import {
+  getShellConfig,
   isToolCallEventType,
+  SettingsManager,
   type ExtensionAPI,
+  type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { models } from "./cc.ts";
 import { PROVIDER } from "./convert.ts";
@@ -24,12 +27,25 @@ import { bindSession, STATE_ENTRY, unbindSession } from "./state.ts";
 
 const DEFAULT_BASH_TIMEOUT_S = 120;
 
+/** The shell pi's bash tool uses, resolved the way that tool resolves it. */
+function toolShell(ctx: ExtensionContext): string | undefined {
+  try {
+    const settings = SettingsManager.create(ctx.cwd, undefined, {
+      projectTrusted: ctx.isProjectTrusted(),
+    });
+    return getShellConfig(settings.getShellPath()).shell;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     const session = ctx.sessionManager;
     bindSession(
       session.getSessionId(),
       ctx.cwd,
+      toolShell(ctx),
       session.getEntries(),
       (pointer) => pi.appendEntry(STATE_ENTRY, pointer),
     );

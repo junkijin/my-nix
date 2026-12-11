@@ -113,6 +113,15 @@ function childEnv(
   return env;
 }
 
+/** Claude Code describes its own Bash tool's shell in the environment it adds
+ *  to the first message. Its tools are off here; pi's bash runs the commands, so
+ *  that shell is named instead. Claude Code takes only a bash or zsh path; for
+ *  any other shell the variable is removed and Claude Code detects its own. */
+function shellEnv(toolShell: string | undefined): Record<string, string> {
+  const usable = toolShell && /bash|zsh/.test(toolShell) ? toolShell : "";
+  return { CLAUDE_CODE_SHELL: usable };
+}
+
 const EFFORTS = [
   "low",
   "medium",
@@ -261,6 +270,8 @@ export interface QuerySetup {
   options: SimpleStreamOptions | undefined;
   /** From resumeEnv, when the session ends at a tool result. */
   resume?: Record<string, string>;
+  /** The shell pi's bash tool uses. */
+  toolShell: string | undefined;
   stderr: (data: string) => void;
 }
 
@@ -270,6 +281,7 @@ export function baseQueryOptions({
   systemPrompt,
   options,
   resume,
+  toolShell,
   stderr,
 }: QuerySetup): Options {
   const compat = compatOf(model);
@@ -281,7 +293,10 @@ export function baseQueryOptions({
     cwd,
     env: childEnv(
       options?.env,
-      requestEnv(model, compat, options, maxTokens, thinking),
+      {
+        ...requestEnv(model, compat, options, maxTokens, thinking),
+        ...shellEnv(toolShell),
+      },
       resume,
     ),
     model: model.id,

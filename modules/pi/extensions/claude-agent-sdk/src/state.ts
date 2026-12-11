@@ -43,6 +43,7 @@ function isPointerEntry(entry: SessionEntry): entry is CustomEntry<Pointer> {
 const states = new Map<string, SessionState | null>();
 const savers = new Map<string, (pointer: Pointer) => void>();
 const cwds = new Map<string, string>();
+const toolShells = new Map<string, string>();
 
 /** A pi session has started in this process. `entries` is everything in its
  *  file; the last pointer written is the one in force, whichever branch it is
@@ -50,10 +51,13 @@ const cwds = new Map<string, string>();
 export function bindSession(
   piSessionId: string,
   cwd: string,
+  toolShell: string | undefined,
   entries: readonly SessionEntry[],
   save: (pointer: Pointer) => void,
 ): void {
   cwds.set(piSessionId, cwd);
+  if (toolShell) toolShells.set(piSessionId, toolShell);
+  else toolShells.delete(piSessionId);
   savers.set(piSessionId, save);
   if (states.has(piSessionId)) return;
   const pointer = entries.findLast(isPointerEntry)?.data;
@@ -72,6 +76,7 @@ export function unbindSession(piSessionId: string): void {
   states.delete(piSessionId);
   savers.delete(piSessionId);
   cwds.delete(piSessionId);
+  toolShells.delete(piSessionId);
 }
 
 export const loadState = (piSessionId: string): SessionState | null =>
@@ -91,6 +96,10 @@ export function saveState(piSessionId: string, state: SessionState): void {
 
 export const cwdFor = (piSessionId: string | undefined) =>
   (piSessionId ? cwds.get(piSessionId) : undefined) ?? process.cwd();
+
+/** The shell pi's bash tool runs commands in, resolved when the session started. */
+export const toolShellFor = (piSessionId: string | undefined) =>
+  piSessionId ? toolShells.get(piSessionId) : undefined;
 
 const DEBUG = process.env.CLAUDE_CODE_PROVIDER_DEBUG === "1";
 
