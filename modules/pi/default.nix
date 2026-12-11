@@ -42,9 +42,6 @@ in
         "claude-agent-sdk/claude-opus-5-5:medium"
       ];
 
-      # Tools: drop read; bash reads text and view_image (below) takes over images.
-      defaultTools = [ "-read" ];
-
       # TUI
       theme = "gruvbox-dark-medium";
       quietStartup = "header";
@@ -67,9 +64,8 @@ in
         # Instructions: the system prompt's environment section (OS and shells).
         ./extensions/whereami.ts
 
-        # Tools: web_search and web_fetch (Exa), and view_image.
+        # Tools: web_search and web_fetch (Exa).
         ./extensions/exa.ts
-        ./extensions/view-image.ts
 
         # TUI: the footer, and a chat notice while /new, /resume, /fork or
         # /reload waits for the old session to shut down (e.g. MCP servers).
