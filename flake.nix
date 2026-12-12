@@ -3,6 +3,12 @@
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     nixvim.url = "github:nix-community/nixvim";
 
+    # Pi coding agent, from its stable branch (modules/pi).
+    pi = {
+      url = "github:earendil-works/pi/stable";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Neovim plugin sources added to nixvim's Nixpkgs via `nixpkgs.overlays`
     # (modules/neovim/windows.nix).
     smart-splits = {

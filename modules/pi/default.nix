@@ -1,5 +1,5 @@
 # Pi coding agent: installation, the model and what it receives, and the TUI.
-{ pkgs, ... }:
+{ inputs, pkgs, ... }:
 let
   # Claude models through Claude Code and a Claude subscription: the extension's
   # source with node_modules built from its package-lock.json (dev deps omitted).
@@ -25,6 +25,9 @@ in
 
   programs.pi-coding-agent = {
     enable = true;
+
+    # Pi from its stable branch (the `pi` flake input) instead of Nixpkgs.
+    package = inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.pi;
 
     # Node.js (with npm) on pi's PATH only, not in the user profile.
     extraPackages = [ pkgs.nodejs ];
