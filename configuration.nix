@@ -25,8 +25,7 @@
   nixpkgs.hostPlatform = "aarch64-darwin";
 
   # Unfree packages allowed by name (shared with Home Manager via useGlobalPkgs).
-  nixpkgs.config.allowUnfreePredicate =
-    pkg: builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
+  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
 
   # Set user
   users.users.junkijin = {
