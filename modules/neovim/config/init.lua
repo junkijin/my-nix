@@ -28,9 +28,6 @@ vim.o.smartcase = true
 vim.o.grepprg = "rg --vimgrep"
 vim.o.grepformat = "%f:%l:%c:%m"
 
--- Completion (Neovim's default plus "fuzzy")
-vim.opt.completeopt = { "menu", "popup", "fuzzy" }
-
 -- Folding (treesitter sets 'foldexpr'); start with every fold open.
 vim.o.foldlevel = 99
 vim.o.foldlevelstart = 99
