@@ -21,11 +21,11 @@ in
     )
     // {
       "rex/init.lua".text = ''
-        -- smart-splits.nvim (backend-rex, modules/neovim/smart-splits-backend-rex)
+        -- smart-splits.nvim (backend-rex, modules/neovim/config/pack/local/start/smart-splits-backend-rex)
         -- ctrl+hjkl moves focus and alt+hjkl resizes panes. In a pane where
         -- Neovim has claimed the keys, and when no pane lies that way, the key
         -- goes to the terminal instead.
-        dofile("${./neovim/smart-splits-backend-rex/rex/smart_splits.lua}").setup({
+        dofile("${./neovim/config/pack/local/start/smart-splits-backend-rex/rex/smart_splits.lua}").setup({
           resize_amount = 3,
         })
       '';

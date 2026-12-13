@@ -1,25 +1,43 @@
-# Home Manager glue for nixvim. Every file imported below is a nixvim module:
-# `pkgs`, `lib`, and `config` there come from nixvim's own evaluation and
-# Nixpkgs instance; nothing here uses the host `pkgs`.
-{ inputs, ... }:
+# Neovim from Nixpkgs, configured by plain Lua in ./config (~/.config/nvim).
+# Plugins are managed by Neovim itself (vim.pack); nothing in ./config refers
+# to Nix.
+{ pkgs, ... }:
 
 {
-  programs.nixvim = {
+  programs.neovim = {
     enable = true;
 
     # Sets EDITOR and VISUAL to nvim.
     defaultEditor = true;
+    viAlias = true;
+    vimAlias = true;
+    vimdiffAlias = true;
 
-    # nixvim modules don't receive Home Manager's `extraSpecialArgs`.
-    _module.args = { inherit inputs; };
-
-    imports = [
-      ./core.nix
-      ./ui.nix
-      ./editing.nix
-      ./project.nix
-      ./windows.nix
-      ./languages.nix
+    # Added to the PATH of nvim's wrapper only (and so to :terminal and :!),
+    # not to the shell's.
+    extraPackages = with pkgs; [
+      # vim.pack and fugitive
+      git
+      # fzf-lua, grep
+      fzf
+      ripgrep
+      # nvim-treesitter builds parsers with it (and Xcode CLT's cc)
+      tree-sitter
+      # LSP
+      nixd
+      # conform
+      stylua
+      nixfmt
+      oxfmt
+      prettier
     ];
+  };
+
+  # Each file is linked into the Nix store individually, so ~/.config/nvim
+  # stays a real, writable directory: vim.pack writes its untracked
+  # nvim-pack-lock.json there.
+  xdg.configFile."nvim" = {
+    source = ./config;
+    recursive = true;
   };
 }
