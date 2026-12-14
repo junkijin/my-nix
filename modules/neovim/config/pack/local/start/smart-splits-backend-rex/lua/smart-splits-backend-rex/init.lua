@@ -3,7 +3,7 @@
 -- Mirrors backend-ghostty: smart-splits handles Neovim windows first and
 -- calls `move`/`resize` at an editor edge. Instead of a Ghostty key table,
 -- the backend "claims" its Rex pane by writing a claim file that the Rex
--- config (rex/smart_splits.lua) checks before handling a key itself.
+-- config (~/.config/rex/smart_splits.lua) checks before handling a key itself.
 
 ---@class SmartSplitsRexBackend: SmartSplitsBackend
 local M = {
@@ -20,9 +20,8 @@ local defaults = {
   claims_dir = vim.fs.joinpath(vim.env.HOME or '', '.local/state/smart-splits-backend-rex/claims'),
   -- Milliseconds to wait for each `rex do` call.
   timeout = 500,
-  -- Lua source run by `rex do`. nil: the plugin's rex/smart_splits.lua.
-  -- Point it elsewhere if the plugin is byte-compiled (e.g. nixvim's
-  -- performance.byteCompileLua): Rex's Lua 5.1 can't load LuaJIT bytecode.
+  -- Lua source run by `rex do`, installed by the Rex config.
+  -- nil: $XDG_CONFIG_HOME/rex/smart_splits.lua (default ~/.config).
   script = nil,
 }
 
@@ -33,11 +32,12 @@ function M.setup(opts)
   M.config = vim.tbl_deep_extend('force', M.config, opts or {})
 end
 
-local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))))
-M.bundled_script = vim.fs.joinpath(root, 'rex', 'smart_splits.lua')
-
 function M.script()
-  return M.config.script or M.bundled_script
+  if M.config.script then
+    return M.config.script
+  end
+  local config_home = vim.env.XDG_CONFIG_HOME or vim.fs.joinpath(vim.env.HOME or '', '.config')
+  return vim.fs.joinpath(config_home, 'rex', 'smart_splits.lua')
 end
 
 local function rex_bin()

@@ -1,4 +1,6 @@
--- Pane logic shared by both halves of smart-splits-backend-rex.
+-- Rex half of smart-splits.nvim's Rex integration. Installed as
+-- ~/.config/rex/smart_splits.lua; the Neovim half is the
+-- smart-splits-backend-rex plugin.
 --
 -- * Rex config: `dofile()` this file and call `setup()`. It binds the
 --   navigation/resize keys as Lua functions that return false (letting the

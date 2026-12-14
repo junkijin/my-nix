@@ -20,12 +20,15 @@ in
       name: lib.nameValuePair "rex/themes/${name}" { source = "${ghosttyThemes}/${name}"; }
     )
     // {
+      # Also run by Neovim's smart-splits-backend-rex via `rex do`.
+      "rex/smart_splits.lua".source = ./smart_splits.lua;
+
       "rex/init.lua".text = ''
-        -- smart-splits.nvim (backend-rex, modules/neovim/config/pack/local/start/smart-splits-backend-rex)
+        -- smart-splits.nvim (Neovim half: smart-splits-backend-rex in modules/neovim)
         -- ctrl+hjkl moves focus and alt+hjkl resizes panes. In a pane where
         -- Neovim has claimed the keys, and when no pane lies that way, the key
         -- goes to the terminal instead.
-        dofile("${./neovim/config/pack/local/start/smart-splits-backend-rex/rex/smart_splits.lua}").setup({
+        dofile("${./smart_splits.lua}").setup({
           resize_amount = 3,
         })
       '';

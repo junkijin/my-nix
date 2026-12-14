@@ -1,6 +1,6 @@
 -- Splits, and moving between them and Rex/Ghostty panes.
--- smart-splits-backend-rex is a local plugin in pack/local/start; its
--- rex/smart_splits.lua is also loaded by the Rex config (modules/rex.nix).
+-- smart-splits-backend-rex is a local plugin in pack/local/start; it runs
+-- ~/.config/rex/smart_splits.lua, which the Rex config (modules/rex) installs.
 vim.pack.add({
 	"https://github.com/smart-splits-nvim/smart-splits.nvim",
 	"https://github.com/smart-splits-nvim/backend-ghostty",

@@ -18,18 +18,10 @@ function M.report()
   local script = backend.script()
   local f = io.open(script, 'rb')
   if not f then
-    vim.health.error('Rex script missing: ' .. script)
+    vim.health.error('Rex script missing: ' .. script, { 'install it with the Rex config, or set `script`' })
   else
-    local head = f:read(1)
     f:close()
-    if head == '\27' then
-      vim.health.error(
-        'Rex script is LuaJIT bytecode, which Rex cannot load: ' .. script,
-        { 'set `script` to the plugin source, outside byte-compiled plugins' }
-      )
-    else
-      vim.health.ok('Rex script: ' .. script)
-    end
+    vim.health.ok('Rex script: ' .. script)
   end
 
   if backend.detect() then
@@ -43,7 +35,7 @@ function M.report()
   else
     vim.health.warn('keys not claimed: Rex handles ctrl/alt+hjkl itself')
   end
-  vim.health.info('the Rex config must load rex/smart_splits.lua and call setup()')
+  vim.health.info('the Rex config must load smart_splits.lua and call setup()')
 end
 
 -- `:checkhealth smart-splits-backend-rex`

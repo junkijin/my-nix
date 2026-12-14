@@ -10,7 +10,7 @@
     ./modules/git.nix
     ./modules/neovim
     ./modules/pi
-    ./modules/rex.nix
+    ./modules/rex
   ];
 
   # This value determines the Home Manager release that your configuration is
