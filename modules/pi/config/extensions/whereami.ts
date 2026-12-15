@@ -1,3 +1,4 @@
+// Instructions: the system prompt's environment section (OS and shells).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as os from "node:os";

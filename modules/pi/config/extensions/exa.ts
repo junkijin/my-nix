@@ -1,3 +1,4 @@
+// Tools: web_search and web_fetch (Exa).
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

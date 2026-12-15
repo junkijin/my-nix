@@ -1,3 +1,4 @@
+// Fix for the `showHardwareCursor` setting: give the settings search input a cursor.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Input, SettingsList } from "@earendil-works/pi-tui";
 

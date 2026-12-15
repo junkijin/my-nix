@@ -1,3 +1,4 @@
+// For leaving Pi to work unattended: keep the machine awake while the agent runs.
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

@@ -1,3 +1,4 @@
+// Fix for the `showHardwareCursor` setting: hide the drawn cursor next to the terminal cursor.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 

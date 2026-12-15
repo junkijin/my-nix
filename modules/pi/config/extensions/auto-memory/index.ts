@@ -1,3 +1,5 @@
+// Instructions: Claude Code-style auto memory per project, under ~/.pi/agent/memories.
+// Off until `/memory on`.
 import { mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,3 +1,5 @@
+// For leaving Pi to work unattended: send a terminal notification (OSC 777) when the
+// agent finishes.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const TITLE = "Pi";
