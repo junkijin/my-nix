@@ -1,6 +1,5 @@
 {
   "enableInstallTelemetry": false,
-
   "defaultProvider": "claude-agent-sdk",
   "defaultModel": "claude-opus-5-5",
   "defaultThinkingLevel": "medium",
@@ -8,7 +7,6 @@
     "claude-agent-sdk/claude-fable-5-2:high",
     "claude-agent-sdk/claude-opus-5-5:medium"
   ],
-
   "theme": "gruvbox-dark-medium",
   "quietStartup": "header",
   "collapseChangelog": true,

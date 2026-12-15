@@ -37,7 +37,7 @@
   # stays a real, writable directory: vim.pack writes its untracked
   # nvim-pack-lock.json there.
   xdg.configFile."nvim" = {
-    source = ./config;
+    source = ./nvim;
     recursive = true;
   };
 }
