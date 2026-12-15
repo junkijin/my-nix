@@ -67,6 +67,10 @@ in
         # Instructions: the system prompt's environment section (OS and shells).
         ./extensions/whereami.ts
 
+        # Instructions: Claude Code-style auto memory per project, under
+        # ~/.pi/agent/memories. Off until `/memory on`.
+        ./extensions/auto-memory
+
         # Tools: web_search and web_fetch (Exa).
         ./extensions/exa.ts
 
