@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 function ancestors(dir: string): string[] {
 	const parent = dirname(dir);
@@ -33,12 +32,8 @@ export default function (pi: ExtensionAPI) {
 				dispose: pi.on("model_select", () => tui.requestRender()),
 				invalidate() {},
 				render(width) {
-					const usage = ctx.getContextUsage();
-					const context = usage?.percent == null
-						? ""
-						: `${usage.percent.toFixed(1)}% (${compact.format(usage.contextWindow)}) • `;
 					const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "model not selected";
-					const right = truncateToWidth(dim(`${context}${model} (${pi.getThinkingLevel()})`), width, "");
+					const right = truncateToWidth(dim(`${model} (${pi.getThinkingLevel()})`), width, "");
 					const left = truncateToWidth(dim(project), width - visibleWidth(right) - 1, dim("..."));
 					const main = left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 					const statuses = [...footerData.getExtensionStatuses()]
