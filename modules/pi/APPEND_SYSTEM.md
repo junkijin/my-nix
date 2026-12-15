@@ -25,3 +25,8 @@
 - Add safeguards against security or data-loss risks, even if unspecified. Report what each prevents.
 - Ask before implementing other out-of-scope suggestions from reviewers or review skills.
 </code_scope>
+
+<pi_model_selection>
+- Consider all enabled models when choosing a pi model.
+- Check `enabledModels` in `~/.pi/agent/settings.json`.
+</pi_model_selection>
