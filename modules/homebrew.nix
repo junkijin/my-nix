@@ -30,10 +30,12 @@
     taps = builtins.attrNames config.nix-homebrew.taps;
 
     casks = [
+      "ghostty"
       "gureumkim"
       "iina"
       "karabiner-elements"
       "keka"
+      "rex-app"
       "transmission"
       "zed"
     ];

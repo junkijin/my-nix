@@ -3,7 +3,8 @@
 {
   programs.ghostty = {
     enable = true;
-    package = pkgs.ghostty-bin;
+    # Installed via the Homebrew cask (modules/homebrew.nix).
+    package = null;
     enableFishIntegration = true;
     settings = {
       command = "${pkgs.fish}/bin/fish";

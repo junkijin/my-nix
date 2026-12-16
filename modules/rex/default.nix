@@ -1,11 +1,11 @@
 {
-  config,
   lib,
+  pkgs,
   ...
 }:
 
 let
-  ghosttyThemes = "${config.programs.ghostty.package}/Applications/Ghostty.app/Contents/Resources/ghostty/themes";
+  ghosttyThemes = "${pkgs.ghostty-bin}/Applications/Ghostty.app/Contents/Resources/ghostty/themes";
 
   # Rex reads Ghostty-format themes; reuse the ones Ghostty ships.
   rexThemes = [
