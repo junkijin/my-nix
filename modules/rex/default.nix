@@ -20,17 +20,21 @@ in
       name: lib.nameValuePair "rex/themes/${name}" { source = "${ghosttyThemes}/${name}"; }
     )
     // {
-      # Also run by Neovim's smart-splits-backend-rex via `rex do`.
-      "rex/smart_splits.lua".source = ./smart_splits.lua;
-
       "rex/init.lua".text = ''
-        -- smart-splits.nvim (Neovim half: smart-splits-backend-rex in modules/neovim)
-        -- ctrl+hjkl moves focus and alt+hjkl resizes panes. In a pane where
-        -- Neovim has claimed the keys, and when no pane lies that way, the key
-        -- goes to the terminal instead.
-        dofile("${./smart_splits.lua}").setup({
-          resize_amount = 3,
-        })
+        -- Reuse vim.pack's checkout. If Rex starts before the first Neovim
+        -- launch, run `rex config reload` after the plugin is installed.
+        local data = os.getenv('XDG_DATA_HOME') or os.getenv('HOME') .. '/.local/share'
+        local path = data .. '/nvim/site/pack/core/opt/smart-splits-backend-rex/rex/lua/smart-splits-rex/init.lua'
+        local file = io.open(path, 'r')
+        if file then
+          file:close()
+          dofile(path).setup({ resize_amount = 3 })
+
+          for key, direction in pairs({ h = 'left', j = 'down', k = 'up', l = 'right' }) do
+            rex.bind('ctrl+' .. key, 'smart_splits_focus', { direction = direction, key = 'ctrl+' .. key })
+            rex.bind('alt+' .. key, 'smart_splits_resize', { direction = direction, key = 'alt+' .. key })
+          end
+        end
       '';
       "rex/init.lua".onChange = ''
         rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"

@@ -1,13 +1,10 @@
 -- Splits, and moving between them and Rex/Ghostty panes.
--- smart-splits-backend-rex is a local plugin in pack/local/start; it runs
--- ~/.config/rex/smart_splits.lua, which the Rex config (modules/rex) installs.
+-- The Rex config (modules/rex) also loads its actions from this vim.pack checkout.
 vim.pack.add({
 	"https://github.com/smart-splits-nvim/smart-splits.nvim",
 	"https://github.com/smart-splits-nvim/backend-ghostty",
+	"https://github.com/rawnly/smart-splits-backend-rex",
 })
-
--- Backends are configured before smart-splits resolves them in its setup().
-require("smart-splits-backend-ghostty").setup({})
 
 require("smart-splits").setup({
 	-- First backend whose detect() passes wins: Rex sets $REX_BLOCK.
