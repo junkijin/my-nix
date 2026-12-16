@@ -30,6 +30,7 @@
     taps = builtins.attrNames config.nix-homebrew.taps;
 
     casks = [
+      "ego-lite"
       "ghostty"
       "gureumkim"
       "iina"
