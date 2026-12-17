@@ -19,6 +19,7 @@ import {
   type Model,
   type ToolCall,
 } from "@earendil-works/pi-ai";
+import { fallbackCost } from "./cc.ts";
 import { SYNTHETIC_MODEL } from "./convert.ts";
 
 type Block = AssistantMessage["content"][number];
@@ -34,7 +35,27 @@ type UsageUpdate = {
       | "cache_read_input_tokens"
       | "cache_creation_input_tokens"
   ]?: number | null;
+} & {
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
+  output_tokens_details?: { thinking_tokens?: number | null } | null;
 };
+type StopReason = ApiMessage["stop_reason"];
+
+/** What a stream event is shown to before it is read here: pi's `provider_stream_event`. */
+export type StreamObserver = (event: StreamEvent) => void | Promise<void>;
+
+/** A stop that is a failure to pi, worded as pi-ai words it for Anthropic's API. */
+function refusal(
+  reason: StopReason | undefined,
+  explanation: string | null | undefined,
+): string | undefined {
+  if (reason === "refusal")
+    return explanation || "The model refused to complete the request";
+  // Not in the SDK's types yet.
+  if ((reason as string | undefined) === "sensitive")
+    return "Provider stopped with: sensitive";
+  return undefined;
+}
 
 /** The API sends a tool's input as an object; pi takes nothing else. */
 const isJsonObject = (value: unknown): value is JsonObject =>
@@ -76,19 +97,26 @@ export class Turn {
   private streamId: string | undefined;
   private streamed = new Set<string>();
   private fallbackId: string | undefined;
-  private stopReason: ApiMessage["stop_reason"] | undefined;
+  private stopReason: StopReason | undefined;
+  private refusalExplanation: string | null | undefined;
   private stream: AssistantMessageEventStream;
   private model: Model<Api>;
+  /** The model the usage is priced as: the one asked for, or the fallback that answered. */
+  private pricedAs: Model<Api>;
   private offeredTools: ReadonlySet<string>;
+  readonly observe: StreamObserver | undefined;
 
   constructor(
     stream: AssistantMessageEventStream,
     model: Model<Api>,
     offeredTools: ReadonlySet<string>,
+    observe?: StreamObserver,
   ) {
     this.stream = stream;
     this.model = model;
+    this.pricedAs = model;
     this.offeredTools = offeredTools;
+    this.observe = observe;
     this.output = emptyOutput(model);
   }
 
@@ -119,8 +147,32 @@ export class Turn {
       u.cacheRead = usage.cache_read_input_tokens;
     if (usage.cache_creation_input_tokens != null)
       u.cacheWrite = usage.cache_creation_input_tokens;
+    if (usage.cache_creation?.ephemeral_1h_input_tokens != null)
+      u.cacheWrite1h = usage.cache_creation.ephemeral_1h_input_tokens;
+    if (usage.output_tokens_details?.thinking_tokens != null)
+      u.reasoning = usage.output_tokens_details.thinking_tokens;
     u.totalTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
-    calculateCost(this.model, u);
+    calculateCost(this.pricedAs, u);
+  }
+
+  /** As pi-ai records it: only a model other than the one asked for is named. */
+  private answeredBy(responseModel: string | undefined): void {
+    if (!responseModel || responseModel === this.model.id) return;
+    this.output.responseModel = responseModel;
+    const cost = fallbackCost(this.model, responseModel);
+    this.pricedAs = cost
+      ? { ...this.model, id: responseModel, cost }
+      : this.model;
+  }
+
+  private stopped(
+    reason: StopReason | undefined,
+    explanation?: string | null,
+  ): void {
+    if (!reason) return;
+    this.stopReason = reason;
+    this.refusalExplanation = explanation;
+    this.output.rawStopReason = reason;
   }
 
   /** The API message was cut off or abandoned: what it left unfinished is not part of the answer. */
@@ -138,6 +190,11 @@ export class Turn {
     return this.ended && this.output.stopReason === "toolUse";
   }
 
+  /** Ended because the answer reached the output limit. */
+  get endedAtLimit(): boolean {
+    return this.ended && this.output.stopReason === "length";
+  }
+
   streamEvent(event: StreamEvent): void {
     if (this.ended) return;
     switch (event.type) {
@@ -149,6 +206,7 @@ export class Turn {
         this.fallbackId = undefined;
         this.toolCalls = [];
         this.output.responseId ??= this.streamId;
+        this.answeredBy(event.message?.model);
         this.usage(event.message?.usage);
         return;
       case "content_block_start": {
@@ -263,12 +321,18 @@ export class Turn {
         return;
       }
       case "message_delta":
-        this.stopReason = event.delta?.stop_reason ?? this.stopReason;
+        this.stopped(
+          event.delta?.stop_reason,
+          event.delta?.stop_details?.explanation,
+        );
         this.usage(event.usage);
         return;
       case "message_stop":
         if (this.streamId) this.streamed.add(this.streamId);
         this.dropUnfinished();
+        // The answer was cut off, and that is the answer. Claude Code would go
+        // on to tell the model to resume and ask again, several times.
+        if (this.stopReason === "max_tokens") return this.finish();
         if (!this.toolCalls.length) return;
         this.endForTools();
         return;
@@ -298,8 +362,9 @@ export class Turn {
       this.toolCalls = [];
       this.output.responseId ??= id;
     }
+    this.answeredBy(message.model);
     this.usage(message.usage);
-    this.stopReason = message.stop_reason ?? this.stopReason;
+    this.stopped(message.stop_reason, message.stop_details?.explanation);
     for (const block of message.content ?? []) {
       const contentIndex = this.content.length;
       if (block.type === "text") {
@@ -400,9 +465,11 @@ export class Turn {
     this.end({ type: "done", reason: "toolUse", message: this.output });
   }
 
-  /** Claude Code reported the query finished. */
+  /** Claude Code reported the query finished, or the answer reached the output limit. */
   finish(resultText?: string): void {
     if (this.ended) return;
+    const refused = refusal(this.stopReason, this.refusalExplanation);
+    if (refused) return this.fail(refused);
     this.dropUnfinished();
     if (!this.content.length && resultText)
       this.content.push({ type: "text", text: resultText });

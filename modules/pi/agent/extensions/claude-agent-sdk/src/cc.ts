@@ -155,6 +155,13 @@ const compatOf = (model: Model<Api>) =>
   getModels("anthropic").find(({ id }) => id === model.id)?.compat;
 type Compat = ReturnType<typeof compatOf>;
 
+/** The price of `responseModel` when it answered in `model`'s place, as pi-ai prices such an answer. */
+export const fallbackCost = (model: Model<Api>, responseModel: string) =>
+  compatOf(model)?.allowedFallbackModels?.find(
+    (fallback) =>
+      fallback.provider === "anthropic" && fallback.model === responseModel,
+  )?.cost;
+
 /** pi-ai's own, which it does not export to extensions. */
 const DEFAULT_BUDGETS = {
   minimal: 1024,
@@ -250,6 +257,9 @@ function requestEnv(
     // pi retries a failed call itself, where the user sees it. Claude Code
     // would make up to ten attempts over several minutes and say nothing.
     CLAUDE_CODE_MAX_RETRIES: String(options?.maxRetries ?? 0),
+    // The same timeout pi-ai gives Anthropic's client.
+    API_TIMEOUT_MS:
+      options?.timeoutMs !== undefined ? String(options.timeoutMs) : "",
     DISABLE_PROMPT_CACHING: cacheRetentionFor(options) === "none" ? "1" : "",
     CLAUDE_CODE_EXTRA_BODY: Object.keys(body).length ? JSON.stringify(body) : "",
   };
@@ -372,6 +382,8 @@ export function models() {
         maxTokens,
         thinkingLevelMap,
         cost,
+        promptCache,
+        compat,
       }) => ({
         id,
         name,
@@ -381,6 +393,11 @@ export function models() {
         maxTokens,
         thinkingLevelMap,
         cost,
+        // What lets pi keep the cache warm. Its refresh repeats a request with
+        // one output token, which leaves the request as it was only where
+        // thinking is adaptive: a thinking budget follows the output cap (see
+        // outputLimits), and a changed budget misses the cache.
+        ...(compat?.forceAdaptiveThinking ? { promptCache } : {}),
       }),
     );
 }

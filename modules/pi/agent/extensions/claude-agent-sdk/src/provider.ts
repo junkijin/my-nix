@@ -1,7 +1,8 @@
 // The provider: every call from pi is answered by a Claude Code query.
 //
 // Three routes.
-//   one-shot  pi's summary calls. No tools, no session.
+//   one-shot  a prompt alone, with no history and no tools, as pi's summary
+//             calls are. No session.
 //   warm      a query is waiting on tool calls and this call brings exactly
 //             their results. They are handed over and the query goes on.
 //   cold      everything else. Any query still alive is stopped, the session's
@@ -10,6 +11,16 @@
 //
 // Warm is an optimisation. A cold start is correct for every call, so anything
 // unexpected about a waiting query is answered by stopping it.
+//
+// A call is a session's next step only when it names the session and may leave
+// something behind. One that names none, or asks for no cache or no
+// continuation (a summary, a cache refresh, a question on the side), is
+// answered beside the session: from a copy of its transcript where the history
+// matches, with its query left running and nothing kept afterwards.
+//
+// Of what pi-ai asks of a provider, three things are not done, because the
+// request is Claude Code's to build and send (see AGENTS.md): `onPayload`,
+// `onResponse` and `headers`.
 import type {
   Options,
   Query,
@@ -48,7 +59,7 @@ import {
   sessionFile,
   type Block,
 } from "./transcript.ts";
-import { Turn } from "./turn.ts";
+import { Turn, type StreamObserver } from "./turn.ts";
 
 const digest = (value: unknown) =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex");
@@ -113,6 +124,8 @@ function resultError(message: SDKResultMessage): string | undefined {
 /** One Claude Code process and the pi calls it serves. */
 class LiveQuery {
   readonly key: string;
+  /** Answers one call beside its session, or with none. No later call can reach it. */
+  readonly detached: boolean;
   turn: Turn | null = null;
   offeredTools: ReadonlySet<string> = new Set();
   /** Aborted, failed or replaced. Nothing it still produces is used. */
@@ -132,8 +145,9 @@ class LiveQuery {
   private closeInput = () => this.inputGate.resolve();
   private unbind = () => {};
 
-  constructor(key: string) {
+  constructor(key: string, detached: boolean) {
     this.key = key;
+    this.detached = detached;
   }
 
   /** stdin stays open after the prompt: Claude Code reaches the tool server through it. */
@@ -231,6 +245,8 @@ class LiveQuery {
     this.pendingToolCalls = new Set(this.turn.toolCalls);
     this.lastResponseId = this.turn.output.responseId;
     this.turn = null;
+    // The results would arrive as a call of their own, which starts cold.
+    if (this.detached) this.fail("No call can continue this query");
   }
 
   appendStderr = (data: string): void => {
@@ -300,8 +316,12 @@ async function consume(live: LiveQuery, query: Query): Promise<void> {
     for await (const message of query) {
       if (live.dead || isFromSubagent(message)) continue;
       if (message.type === "stream_event") {
-        live.turn?.streamEvent(message.event);
-        if (live.turn?.endedForTools) live.waitForTools();
+        if (live.turn?.observe) await live.turn.observe(message.event);
+        const turn = live.turn;
+        turn?.streamEvent(message.event);
+        if (turn?.endedForTools) live.waitForTools();
+        // Claude Code would now tell the model to resume, and ask again.
+        else if (turn?.endedAtLimit) live.fail("Stopped at the output limit");
       } else if (message.type === "assistant") {
         live.turn?.assistant(message.message);
       } else if (message.type === "result") {
@@ -369,65 +389,72 @@ async function startQuery(
     drop: (sessionId) =>
       sdk.deleteSession(sessionId, { dir: cwd }).catch(() => {}),
   };
+  // Beside the session, its transcript is read as a fork reads its parent's:
+  // copied from, never added to.
+  const held = piSessionId ? loadState(piSessionId) : null;
   const { state, resume, plan } = await reconcile(
-    piSessionId ? loadState(piSessionId) : null,
+    held && live.detached ? { ...held, owned: false } : held,
     history,
     want,
     transcripts,
   );
-  if (piSessionId) saveState(piSessionId, state);
-  if (live.dead) return;
+  if (piSessionId && !live.detached) saveState(piSessionId, state);
+  try {
+    if (live.dead) return;
 
-  // A history that ends at a tool result is resumed as an interrupted turn,
-  // with the user's message as the text to resume it with. That text travels
-  // in the environment and is read as typed input, so images, very long
-  // messages and text that begins with a slash cannot go that way and are sent
-  // as an ordinary prompt.
-  const tail = history.at(-1);
-  const endsAtToolResult = tail?.kind === "step" && tail.calls.length > 0;
-  const resumeTurn =
-    endsAtToolResult &&
-    !prompt?.images &&
-    (prompt?.text.length ?? 0) < MAX_RESUME_PROMPT_CHARS &&
-    !(prompt && isSlashText(prompt.text));
-  const stdin = resumeTurn ? undefined : (prompt?.content ?? "Continue.");
-  debug("cold", live.key, plan, {
-    session: state.ccSessionId,
-    resume,
-    resumeTurn,
-    units: history.length,
-  });
+    // A history that ends at a tool result is resumed as an interrupted turn,
+    // with the user's message as the text to resume it with. That text travels
+    // in the environment and is read as typed input, so images, very long
+    // messages and text that begins with a slash cannot go that way and are
+    // sent as an ordinary prompt.
+    const tail = history.at(-1);
+    const endsAtToolResult = tail?.kind === "step" && tail.calls.length > 0;
+    const resumeTurn =
+      endsAtToolResult &&
+      !prompt?.images &&
+      (prompt?.text.length ?? 0) < MAX_RESUME_PROMPT_CHARS &&
+      !(prompt && isSlashText(prompt.text));
+    const stdin = resumeTurn ? undefined : (prompt?.content ?? "Continue.");
+    debug("cold", live.key, plan, {
+      session: state.ccSessionId,
+      resume,
+      resumeTurn,
+      units: history.length,
+    });
 
-  const sdkOptions: Options = {
-    ...baseQueryOptions({
-      cwd,
-      model,
-      systemPrompt: call.systemPrompt,
-      options,
-      resume: resumeTurn ? resumeEnv(prompt?.text) : undefined,
-      toolShell: toolShellFor(piSessionId),
-      stderr: live.appendStderr,
-    }),
-    ...(tools.length
-      ? { mcpServers: await createToolServer(tools, live.onToolCall) }
-      : {}),
-    ...(resume
-      ? { resume: state.ccSessionId }
-      : { sessionId: state.ccSessionId }),
-  };
-  if (live.dead) return;
-  // Started through the SDK, not spawned: the system prompt reaches the process
-  // only after it is up, and a resumed turn that starts earlier goes out with
-  // Claude Code's default prompt. The SDK passes --await-initialize to prevent
-  // that; a hand-spawned process does not get it.
-  await consume(
-    live,
-    sdk.query({ prompt: live.input(stdin), options: sdkOptions }),
-  );
-  if (!piSessionId) await transcripts.drop(state.ccSessionId);
+    const sdkOptions: Options = {
+      ...baseQueryOptions({
+        cwd,
+        model,
+        systemPrompt: call.systemPrompt,
+        options,
+        resume: resumeTurn ? resumeEnv(prompt?.text) : undefined,
+        toolShell: toolShellFor(piSessionId),
+        stderr: live.appendStderr,
+      }),
+      ...(tools.length
+        ? { mcpServers: await createToolServer(tools, live.onToolCall) }
+        : {}),
+      ...(resume
+        ? { resume: state.ccSessionId }
+        : { sessionId: state.ccSessionId }),
+    };
+    if (live.dead) return;
+    // Started through the SDK, not spawned: the system prompt reaches the
+    // process only after it is up, and a resumed turn that starts earlier goes
+    // out with Claude Code's default prompt. The SDK passes --await-initialize
+    // to prevent that; a hand-spawned process does not get it.
+    await consume(
+      live,
+      sdk.query({ prompt: live.input(stdin), options: sdkOptions }),
+    );
+  } finally {
+    // What was written for this call alone goes with it.
+    if (live.detached) await transcripts.drop(state.ccSessionId);
+  }
 }
 
-/** pi's compaction and branch summaries: one prompt, one answer, nothing kept. */
+/** A prompt alone, as pi's compaction and branch summaries are: one prompt, one answer, nothing kept. */
 async function oneShot(
   live: LiveQuery,
   model: Model<Api>,
@@ -467,17 +494,17 @@ export function streamClaudeCode(
 ): AssistantMessageEventStream {
   const out = createAssistantMessageEventStream();
   const call = unfold(context);
-  const isOneShot = options?.cacheRetention === "none";
-  const key =
-    isOneShot || !options?.sessionId
-      ? `call-${randomUUID()}`
-      : options.sessionId;
+  const session = continuedSession(options);
+  const key = session ?? `call-${randomUUID()}`;
+  const onEvent = options?.onProviderStreamEvent;
+  const observe: StreamObserver | undefined =
+    onEvent && ((event) => onEvent(event, model));
 
   const waiting = queries.get(key);
   if (waiting?.accepts(call.messages)) {
     debug("warm", key, { results: call.messages.length });
     waiting.begin(
-      new Turn(out, model, waiting.offeredTools),
+      new Turn(out, model, waiting.offeredTools, observe),
       call.messages,
       options?.signal,
     );
@@ -485,12 +512,16 @@ export function streamClaudeCode(
     return out;
   }
 
-  const live = new LiveQuery(key);
+  const live = new LiveQuery(key, session === undefined);
   queries.set(key, live);
-  const tools = isOneShot ? [] : servable(call.tools);
+  const tools = servable(call.tools);
+  const isOneShot =
+    live.detached &&
+    !tools.length &&
+    call.messages.every((message) => message.role === "user");
   live.offeredTools = new Set(tools.map((tool) => tool.name));
   live.begin(
-    new Turn(out, model, live.offeredTools),
+    new Turn(out, model, live.offeredTools, observe),
     call.messages,
     options?.signal,
   );
@@ -506,6 +537,13 @@ export function streamClaudeCode(
     });
   return out;
 }
+
+/** The pi session a call is the next step of. `cacheRetention: "none"` and
+ *  `disableContinuation` both say the call leaves the session as it was. */
+const continuedSession = (options: SimpleStreamOptions | undefined) =>
+  options?.cacheRetention === "none" || options?.disableContinuation
+    ? undefined
+    : options?.sessionId;
 
 /** A pi session is closing: its query, if one is waiting, has nobody left to answer it. */
 export async function stopSession(piSessionId: string): Promise<void> {
