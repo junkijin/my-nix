@@ -343,7 +343,7 @@ const isDatedAlias = (id: string) => /-20\d{6}$/.test(id);
 const contextWindowFor = (id: string, contextWindow: number) =>
   id.endsWith("-4-6") ? Math.min(contextWindow, 200_000) : contextWindow;
 
-/** pi-ai's Claude catalog, newest first. Cost is zero: the subscription pays. */
+/** pi-ai's Claude catalog, newest first. Cost is at API prices, though the subscription pays. */
 export function models() {
   const rank = (id: string): [number, number, number] => {
     const [, family = "", major, minor] = id.split("-");
@@ -371,6 +371,7 @@ export function models() {
         contextWindow,
         maxTokens,
         thinkingLevelMap,
+        cost,
       }) => ({
         id,
         name,
@@ -379,7 +380,7 @@ export function models() {
         contextWindow: contextWindowFor(id, contextWindow),
         maxTokens,
         thinkingLevelMap,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        cost,
       }),
     );
 }
