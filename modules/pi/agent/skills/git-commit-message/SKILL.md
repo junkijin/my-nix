@@ -25,6 +25,8 @@ If the repository has an explicit convention, follow it and ignore the rules bel
 6. Wrap the body at 72 characters. A line that cannot be broken, such as a long URL, may run over.
 7. Use the body to explain what changed and why, not how.
 
+Write the why only when you know it, from the conversation, the code, or an issue. Do not guess it: anyone who reads the history later will take a guessed reason as fact. When you do not know why, leave it out, and write only the subject if that says enough.
+
 When you know which issue the commit relates to, from the conversation, the branch name, or the code, reference it on its own line at the end of the body, after a blank line.
 
 A subject that cannot be made to fit usually means the commit holds several unrelated changes. This skill covers the message, not what goes into the commit, so commit what was staged and tell the user that it could be split.
