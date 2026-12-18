@@ -1,9 +1,9 @@
-// Collapsed tool rows are one line in the style of Claude Code, "❯ name", colored by status and
-// without output. Expanding them (ctrl+o or a click) shows the tool's own rendering in pi's usual
-// box. Works for any tool, including ones added later, because it wraps whatever renderers the
-// tool already has instead of drawing tool-specific headers.
+// Collapsed tool rows are one line in the style of Claude Code, "❯ name {args}", colored by status
+// and without output. Expanding them (ctrl+o or a click) shows the tool's own rendering in pi's
+// usual box. Works for any tool, including ones added later, because it wraps whatever renderers
+// the tool already has instead of drawing tool-specific headers.
 import type { AgentToolResult, ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
-import { Box, type Component, Container, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Box, type Component, Container, replaceControlCharacters, sliceByColumn, stripTerminalSequences, Text, visibleWidth } from "@earendil-works/pi-tui";
 
 // The tool's own components, kept in the row state so they are reused across renders even
 // while this extension returns something else in their place.
@@ -11,6 +11,7 @@ const CALL = Symbol("compact-tools:call");
 const RESULT = Symbol("compact-tools:result");
 const BOX = Symbol("compact-tools:box");
 
+// One line of text, cut with "…" one column before the right margin.
 class Line implements Component {
 	private readonly text: string;
 	private readonly margin: number;
@@ -21,11 +22,27 @@ class Line implements Component {
 	}
 
 	render(width: number): string[] {
-		const content = truncateToWidth(this.text, Math.max(1, width - 2 * this.margin), "…");
+		const max = Math.max(1, width - 2 * this.margin - 1);
+		let content = this.text;
+		if (visibleWidth(content) > max) {
+			// The kept part ends with a character, not a space, whose style the slice leaves open, so
+			// the "…" takes that style: the name's when the name is cut, the arguments' when they are.
+			let columns = max - 1;
+			let kept = sliceByColumn(content, 0, columns, true);
+			while (columns > 0 && /\s$/.test(stripTerminalSequences(kept))) kept = sliceByColumn(content, 0, --columns, true);
+			content = `${kept}…\x1b[0m`;
+		}
 		return [" ".repeat(this.margin) + content];
 	}
 
 	invalidate(): void {}
+}
+
+// The arguments as one line of JSON, or "" when there are none. Long ones (file contents) are cut
+// far past any terminal width first, so the row does not hold all of them for every frame.
+function inlineArgs(args: unknown): string {
+	if (args == null || (typeof args === "object" && Object.keys(args).length === 0)) return "";
+	return replaceControlCharacters((JSON.stringify(args) ?? "").slice(0, 1000));
 }
 
 // Runs the tool's renderer for its side effects (bash and codemode start and stop their timers
@@ -78,7 +95,9 @@ export default function (pi: ExtensionAPI) {
 				if (!context.expanded) {
 					const status = context.isPartial ? "muted" : context.isError ? "error" : "success";
 					// Running calls are muted as a whole; finished ones show the status only in the "❯".
-					const text = `${theme.fg(status, "❯")} ${theme.fg(context.isPartial ? "muted" : "text", toolName)}`;
+					let text = `${theme.fg(status, "❯")} ${theme.fg(context.isPartial ? "muted" : "text", toolName)}`;
+					const shown = inlineArgs(args);
+					if (shown) text += ` ${theme.fg("dim", shown)}`;
 					return new Line(text, context.outputPad);
 				}
 				const header = call ?? fallbackCall(toolName, args, theme);
