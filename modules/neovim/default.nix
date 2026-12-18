@@ -25,6 +25,7 @@
       tree-sitter
       # LSP
       nixd
+      tailwindcss-language-server
       # conform
       stylua
       nixfmt
