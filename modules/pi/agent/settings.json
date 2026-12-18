@@ -12,5 +12,8 @@
   "quietStartup": "header",
   "collapseChangelog": true,
   "hideThinkingBlock": true,
-  "showHardwareCursor": true
+  "showHardwareCursor": true,
+  "terminal": {
+    "imageWidthCells": 20
+  }
 }
