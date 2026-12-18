@@ -77,8 +77,8 @@ export default function (pi: ExtensionAPI) {
 				context.state[CALL] = call;
 				if (!context.expanded) {
 					const status = context.isPartial ? "muted" : context.isError ? "error" : "success";
-					// Finished calls get the normal text color; running ones are dimmed.
-					const text = `${theme.fg(status, "❯")} ${theme.fg(context.isPartial ? "dim" : "text", theme.bold(toolName))}`;
+					// Running calls are muted as a whole; finished ones show the status only in the "❯".
+					const text = `${theme.fg(status, "❯")} ${theme.fg(context.isPartial ? "muted" : "text", toolName)}`;
 					return new Line(text, context.outputPad);
 				}
 				const header = call ?? fallbackCall(toolName, args, theme);
