@@ -32,7 +32,7 @@ in
     # Pi from its stable branch (the `pi` flake input) instead of Nixpkgs.
     package = inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.pi;
 
-    # Node.js (with npm) on pi's PATH only, not in the user profile.
+    # Node.js (with npm) on pi's PATH, even without it in the user profile.
     extraPackages = [ pkgs.nodejs ];
   };
 
