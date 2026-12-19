@@ -1,10 +1,6 @@
-// One vocabulary for both sides of the comparison.
-//
-// pi's messages and Claude Code's records are each read into the same two unit
-// kinds: a user unit (consecutive user messages, which the API merges anyway)
-// and a step (one assistant message with the results of its tool calls). A step
-// is atomic, so any boundary between units is a place the conversation can be
-// cut without leaving a tool call unanswered.
+// The API merges consecutive user messages anyway. A step carries the results
+// of its tool calls, so the conversation can be cut between any two units
+// without leaving a tool call unanswered.
 import { createHash } from "node:crypto";
 import type {
   AssistantMessage,
@@ -23,17 +19,16 @@ import type {
 } from "./transcript.ts";
 
 export const PROVIDER = "claude-agent-sdk";
-/** Claude Code offers the server's tools under their own names (see CLAUDE_AGENT_SDK_MCP_NO_PREFIX in cc.ts). */
 export const MCP_SERVER = "pi";
 
 /** What Claude Code tells the model when it resumes a session that ends at a
- *  tool result and we gave it nothing else to say. Not part of pi's history. */
+ *  tool result and we gave it nothing else to say. */
 export const RESUME_NOTE = "Continue from where you left off.";
 
-/** The model of a message Claude Code writes for itself, such as an error it also reports as the result. */
+/** The model of Claude Code's own messages, such as an error it also reports as the result. */
 export const SYNTHETIC_MODEL = "<synthetic>";
 
-/** Claude Code saves each image it is given and tells the model where. Also not part of pi's history. */
+/** Claude Code saves each image it is given and tells the model where. */
 const IMAGE_NOTE = /^\[Image: source: [^\]]*\]$/;
 const isImageNote = (block: Block | ResultContent) =>
   block.type === "text" && IMAGE_NOTE.test(block.text);
@@ -43,17 +38,19 @@ export interface ToolResult {
   isError: boolean;
   block: ToolResultBlock;
 }
-/** What a tool result holds when it is not plain text. */
+
 type ResultContent = Exclude<
   ToolResultBlock["content"],
   string | undefined
 >[number];
+
 export interface UserUnit {
   kind: "user";
   text: string;
   images: number;
   content: string | Block[];
 }
+
 export interface Step {
   kind: "step";
   id: string;
@@ -63,6 +60,7 @@ export interface Step {
   results: Map<string, ToolResult>;
   blocks: Block[];
 }
+
 export type Unit = UserUnit | Step;
 export type Recorded = Unit & { lastEntryIndex: number };
 
@@ -72,6 +70,7 @@ type MediaType = Extract<
   ImageBlock["source"],
   { type: "base64" }
 >["media_type"];
+
 const MEDIA_TYPES = [
   "image/jpeg",
   "image/png",
@@ -79,10 +78,11 @@ const MEDIA_TYPES = [
   "image/webp",
 ] as const satisfies readonly MediaType[];
 
-/** The image's type if the API takes it. One it refuses would fail this call
- *  and every later one, since the history is sent again each time. */
+/** An image the API refuses would fail this call and every later one, since
+ *  the history is sent again each time. */
 const mediaType = (mimeType: string): MediaType | undefined =>
   MEDIA_TYPES.find((type) => type === mimeType);
+
 const unsupportedImageNote = (mimeType: string) =>
   `[unsupported image: ${mimeType}]`;
 
@@ -91,6 +91,7 @@ function contentBlocks(
 ): (TextBlock | ImageBlock)[] {
   if (typeof content === "string")
     return content ? [{ type: "text", text: content }] : [];
+
   const blocks: (TextBlock | ImageBlock)[] = [];
   for (const block of content ?? []) {
     if (block.type === "text" && block.text)
@@ -115,6 +116,7 @@ const textOf = (blocks: readonly (Block | ResultContent)[]) =>
     .filter((b) => b.type === "text")
     .map((b) => b.text)
     .join("\n");
+
 const imagesIn = (blocks: readonly Block[]) =>
   blocks.filter((b) => b.type === "image").length;
 
@@ -133,6 +135,7 @@ function assistantBlocks(message: AssistantMessage, model: string): Block[] {
   // Thinking is replayed only with a signature this account's Claude issued for this model.
   const replayThinking =
     message.provider === PROVIDER && message.model === model;
+
   const blocks: Block[] = [];
   for (const block of message.content) {
     if (block.type === "text" && block.text)
@@ -170,6 +173,7 @@ function toolResult(message: ToolResultMessage): ToolResult {
     text: message.isError ? "Tool failed with no output" : "(no output)",
   };
   const content = blocks.length ? blocks : [placeholder];
+
   return {
     text: textOf(blocks),
     isError: Boolean(message.isError),
@@ -182,12 +186,11 @@ function toolResult(message: ToolResultMessage): ToolResult {
   };
 }
 
-/** pi's history as units. Follows pi-ai's own replay rules: an assistant
- *  message that ended in an error or abort is not part of the conversation, and
- *  neither is a tool result with no call to answer. */
+/** Leaves out what pi-ai's own providers leave out when they replay history. */
 export function piUnits(messages: readonly Message[], model: string): Unit[] {
   const units: Unit[] = [];
   let step: Step | undefined;
+
   for (const message of messages) {
     if (message.role === "user") {
       const blocks = contentBlocks(message.content);
@@ -207,6 +210,7 @@ export function piUnits(messages: readonly Message[], model: string): Unit[] {
         continue;
       const blocks = assistantBlocks(message, model);
       if (!blocks.length) continue;
+
       const id =
         message.responseId ??
         `msg_imp_${createHash("sha256").update(JSON.stringify(blocks)).digest("hex").slice(0, 24)}`;
@@ -226,6 +230,7 @@ export function piUnits(messages: readonly Message[], model: string): Unit[] {
         step.results.set(id, toolResult(message));
     }
   }
+
   // The API rejects a tool call left unanswered.
   for (const unit of units) {
     if (unit.kind !== "step") continue;
@@ -243,6 +248,7 @@ export function piUnits(messages: readonly Message[], model: string): Unit[] {
         });
     }
   }
+
   return units;
 }
 
@@ -253,19 +259,21 @@ function resultText(content: ToolResultBlock["content"]): string {
     : "";
 }
 
-/** A session file as units. Records that are neither side of the conversation
- *  (attachments, bookkeeping, Claude Code's own resume note) are passed over. */
+const UNMATCHABLE_ID = "";
+
 export function recordedUnits(entries: readonly Entry[]): Recorded[] {
   const units: Recorded[] = [];
   let step: (Step & { lastEntryIndex: number }) | undefined;
+
   for (const [index, entry] of entries.entries()) {
     if (entry.isSidechain || !entry.message) continue;
     const content = entry.message.content;
+
     if (entry.type === "assistant") {
       if (entry.message.model === SYNTHETIC_MODEL) continue;
-      // An entry without an id is a step of its own kind: pi has none to match it.
-      const id = entry.message.id ?? "";
+      const id = entry.message.id ?? UNMATCHABLE_ID;
       const blocks: Block[] = Array.isArray(content) ? content : [];
+
       if (step && step.id === id && step.results.size === 0) {
         step.blocks.push(...blocks);
         step.lastEntryIndex = index;
@@ -282,6 +290,7 @@ export function recordedUnits(entries: readonly Entry[]): Recorded[] {
         };
         units.push(step);
       }
+
       step.text = textOf(step.blocks);
       step.calls = step.blocks
         .filter((b) => b.type === "tool_use")
@@ -293,6 +302,7 @@ export function recordedUnits(entries: readonly Entry[]): Recorded[] {
           : Array.isArray(content)
             ? content
             : [];
+
       const results = blocks.filter((b) => b.type === "tool_result");
       for (const block of results) {
         if (
@@ -307,6 +317,7 @@ export function recordedUnits(entries: readonly Entry[]): Recorded[] {
         });
         step.lastEntryIndex = index;
       }
+
       const rest = blocks.filter((b) => b.type !== "tool_result");
       if (!rest.length) continue;
       if (
@@ -318,6 +329,7 @@ export function recordedUnits(entries: readonly Entry[]): Recorded[] {
       step = undefined;
     }
   }
+
   return units;
 }
 
@@ -327,9 +339,9 @@ const callNames = (step: Step) =>
     .map((block) => block.name)
     .join();
 
-/** Whether Claude Code holds what pi holds. Tool results are compared loosely
- *  where Claude Code is known to store its own rendering: a placeholder for an
- *  empty result, and a preview plus a file path for an oversized one. */
+/** Tool results are compared loosely where Claude Code is known to store its
+ *  own rendering: a placeholder for an empty result, and a preview plus a file
+ *  path for an oversized one. */
 export function sameUnit(pi: Unit, recorded: Unit): boolean {
   if (pi.kind === "user" || recorded.kind === "user") {
     return (
@@ -339,6 +351,7 @@ export function sameUnit(pi: Unit, recorded: Unit): boolean {
       pi.images === recorded.images
     );
   }
+
   // The names too: a session from when the tools carried a server prefix is
   // not what pi holds now.
   if (
@@ -348,6 +361,7 @@ export function sameUnit(pi: Unit, recorded: Unit): boolean {
     callNames(pi) !== callNames(recorded)
   )
     return false;
+
   return pi.calls.every((id) => {
     const ours = pi.results.get(id);
     const theirs = recorded.results.get(id);
@@ -367,7 +381,6 @@ export function importUnits(draft: Draft, units: readonly Unit[]): void {
     if (unit.kind === "user") draft.user(unit.content);
     else {
       draft.assistant(unit.id, unit.model, unit.blocks);
-      // piUnits answers every call, with a placeholder where pi has no result.
       const results = unit.calls.flatMap(
         (id) => unit.results.get(id)?.block ?? [],
       );
@@ -376,21 +389,19 @@ export function importUnits(draft: Draft, units: readonly Unit[]): void {
   }
 }
 
-/** A pi tool result as the MCP reply Claude Code is waiting for. */
 export function mcpResult(message: ToolResultMessage): CallToolResult {
   const content: CallToolResult["content"] = [];
   for (const block of message.content) {
     if (block.type === "text" && block.text)
       content.push({ type: "text", text: block.text });
     else if (block.type === "image" && block.data && block.mimeType)
-      // The same substitution as in the history, so that what Claude Code
-      // records of this result is what pi's history will be read as.
       content.push(
         mediaType(block.mimeType)
           ? { type: "image", data: block.data, mimeType: block.mimeType }
           : { type: "text", text: unsupportedImageNote(block.mimeType) },
       );
   }
+
   return {
     content: content.length ? content : [{ type: "text", text: "" }],
     ...(message.isError ? { isError: true } : {}),
