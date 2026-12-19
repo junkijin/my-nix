@@ -1,7 +1,13 @@
 {
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
   "mcpServers": {
     "tinyfish": {
-      "url": "https://agent.tinyfish.ai/mcp"
+      "url": "https://agent.tinyfish.ai/mcp",
+      "exposure": "hidden",
+      "toolExposure": {
+        "search": "codemode",
+        "fetch_content": "codemode"
+      }
     }
   }
 }
