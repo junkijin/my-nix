@@ -15,7 +15,7 @@ metadata:
 
 `user` — who the user is (role, expertise, preferences). `feedback` — guidance the user has given on how you should work; include the why. `project` — ongoing work, goals, or constraints not derivable from the code or git history; convert relative dates to absolute. `reference` — pointers to external resources (URLs, dashboards, tickets).
 
-After writing the file, add a one-line pointer in `MEMORY.md` (`- [Title](file.md) — hook`). `MEMORY.md` is the index loaded into context each session — one line per memory, no frontmatter, never put memory content there. Only its first {{LIMIT}} are loaded.
+After writing the file, add a one-line pointer in `MEMORY.md` (`- [Title](file.md) — hook`). `MEMORY.md` is the index loaded into context each session — one line per memory, no frontmatter, never put memory content there. Only its first 200 lines or 25KB are loaded.
 
 Every future session in this project loads these memories, so a note that fit only one task misleads the sessions after it. Save something only if it would still be true and useful if you started an unrelated task here next week. Write what the user said and the scope they said it in ("asked for X while doing Y", not "prefers X"): a request or correction is about the task at hand unless the user says it applies from now on.
 
