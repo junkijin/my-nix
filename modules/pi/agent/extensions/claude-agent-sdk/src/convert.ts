@@ -1,28 +1,17 @@
-// The API merges consecutive user messages anyway. A step carries the results
-// of its tool calls, so the conversation can be cut between any two units
-// without leaving a tool call unanswered.
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  AssistantMessage,
-  Message,
-  ToolResultMessage,
-  UserMessage,
-} from "@earendil-works/pi-ai";
+// pi's history is turned into transcript entries, and both it and Claude
+// Code's transcript are compared in units: a user message, or a step (an
+// assistant message with the results of its tool calls), so the conversation
+// can be cut between any two without leaving a tool call unanswered.
+//
+// Claude Code documents how to resume a transcript, not what an entry in it
+// looks like. What is relied on here: `user` and `assistant` entries carry an
+// API message, and they chain to each other and to the attachments between
+// them by `parentUuid`. Claude Code resumes from the entry stamped latest.
+import type * as cc from "@anthropic-ai/claude-agent-sdk";
+import type * as ai from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { createHash } from "node:crypto";
-import type { Entry } from "./transcript.ts";
+import { createHash, randomUUID } from "node:crypto";
 
-export type Block = Exclude<
-  SDKUserMessage["message"]["content"],
-  string
->[number];
-type TextBlock = Extract<Block, { type: "text" }>;
-type ImageBlock = Extract<Block, { type: "image" }>;
-type ToolResultBlock = Extract<Block, { type: "tool_result" }>;
-type ResultContent = Exclude<
-  ToolResultBlock["content"],
-  string | undefined
->[number];
 export const PROVIDER = "claude-agent-sdk";
 
 /** The model of Claude Code's own messages, such as an error it also reports as the result. */
@@ -32,385 +21,305 @@ export const SYNTHETIC_MODEL = "<synthetic>";
  *  tool result and we gave it nothing else to say. */
 const RESUME_NOTE = "Continue from where you left off.";
 
-/** Claude Code saves each image it is given and tells the model where. */
-const isImageNote = (block: Block | ResultContent) =>
-  block.type === "text" && /^\[Image: source: [^\]]*\]$/.test(block.text);
+/** Nothing reads it back. */
+const CC_VERSION = "2.1.321";
 
-interface ToolResult {
-  text: string;
-  block: ToolResultBlock;
-}
+/** Field 8, 9 bytes long, holding `narration`. */
+const NARRATION = Buffer.from("\x42\x09narration", "latin1");
 
-export interface UserUnit {
-  kind: "user";
-  text: string;
-  images: number;
-  content: string | Block[];
-}
+const NO_RESULT = "[no tool result recorded]";
+/** What pi's history holds for an empty result, which Claude Code records in
+ *  its own way. */
+const NO_OUTPUT = ["(no output)", "Tool failed with no output", NO_RESULT, ""];
 
-export interface Step {
-  kind: "step";
-  id: string;
-  model: string;
-  blocks: Block[];
-  results: Map<string, ToolResult>;
-}
+const MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+type MediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 
-export type Unit = UserUnit | Step;
-type Recorded = Unit & { lastEntryIndex: number };
+type UserContent = cc.SDKUserMessage["message"]["content"];
+export type Block = Exclude<UserContent, string>[number];
+export type Content = string | Block[];
+type Result = Extract<Block, { type: "tool_result" }>;
+type Image = Extract<Block, { type: "image" }>;
+type ToolUse = Extract<Block, { type: "tool_use" }>;
+type Text = { type: "text"; text: string };
+export type Entry = cc.SessionStoreEntry & {
+  isSidechain?: boolean;
+  isMeta?: boolean;
+  message?: {
+    id?: string;
+    model?: string;
+    content?: Content;
+    [key: string]: unknown;
+  };
+};
+
+const text = (text: string): Text => ({ type: "text", text });
+
+/** Without the notes where Claude Code tells the model it saved an image. */
+export const textOf = (content: string | { type: string; text?: unknown }[]) =>
+  typeof content === "string"
+    ? content
+    : content
+        .flatMap((b) => (b.type === "text" && !isImageNote(b) ? [b.text] : []))
+        .join("\n");
+
+export const toolUses = (content?: Content) =>
+  Array.isArray(content)
+    ? content.filter((b): b is ToolUse => b.type === "tool_use")
+    : [];
 
 const sanitizeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-const textOf = (blocks: readonly (Block | ResultContent)[]) =>
-  blocks
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("\n");
+const isChainLink = (entry: Entry): entry is Entry & { uuid: string } =>
+  !!entry.uuid &&
+  ["user", "assistant", "attachment", "system"].includes(entry.type);
 
-export const toolUses = (blocks: readonly Block[]) =>
-  blocks.filter((b) => b.type === "tool_use");
-
-const callsOf = (step: Step) => toolUses(step.blocks).map((b) => b.id);
-
-/** The bytes of the first length-delimited `field` in a protobuf message. */
-function protoField(buf: Buffer, field: number): Buffer | undefined {
-  let pos = 0;
-  const varint = (): number => {
-    let value = 0;
-    for (let shift = 0; ; shift += 7) {
-      const byte = buf[pos++];
-      if (byte === undefined || shift > 49) throw new RangeError("bad varint");
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-  };
-
-  while (pos < buf.length) {
-    const key = varint();
-    const wire = key % 8;
-    if (wire === 0) varint();
-    else if (wire === 1) pos += 8;
-    else if (wire === 5) pos += 4;
-    else if (wire !== 2) return undefined;
-    else {
-      const length = varint();
-      if (pos + length > buf.length) return undefined;
-      if (Math.floor(key / 8) === field) return buf.subarray(pos, pos + length);
-      pos += length;
-    }
-  }
-  return undefined;
-}
+/** Claude Code saves each image it is given and tells the model where. */
+const isImageNote = (b: { type: string; text?: unknown }) =>
+  b.type === "text" && /^\[Image: source: [^\]]*\]$/.test(String(b.text));
 
 /** Claude 5 models send the notes they write for the user between tool calls
  *  (progress updates) as signed thinking blocks, which summarized thinking
  *  cannot tell from reasoning. Only the signature can: field 2 → 1 → 8 of the
  *  protobuf names the block kind, `narration` for a note. Undocumented; if it
  *  moves, the notes show as thinking again. */
-export function isNarration(
-  signature: string | undefined,
-): signature is string {
-  if (!signature) return false;
-  try {
-    let kind: Buffer | undefined = Buffer.from(signature, "base64");
-    for (const field of [2, 1, 8]) kind = kind && protoField(kind, field);
-    return kind?.toString("utf8") === "narration";
-  } catch {
-    return false;
-  }
-}
-
-const MEDIA_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-] as const;
-type MediaType = (typeof MEDIA_TYPES)[number];
+export const isNarration = (signature?: string): signature is string =>
+  !!signature && Buffer.from(signature, "base64").includes(NARRATION);
 
 /** Text and the images the API takes. An image it refuses would fail this call
  *  and every later one, since the history is sent again each time. */
-function piContent<Image>(
-  content: UserMessage["content"],
-  image: (data: string, mediaType: MediaType) => Image,
-): (TextBlock | Image)[] {
-  if (typeof content === "string")
-    return content ? [{ type: "text", text: content }] : [];
-
-  const blocks: (TextBlock | Image)[] = [];
-  for (const block of content ?? []) {
-    if (block.type === "text" && block.text)
-      blocks.push({ type: "text", text: block.text });
-    else if (block.type === "image" && block.data && block.mimeType) {
-      const mediaType = MEDIA_TYPES.find((type) => type === block.mimeType);
-      blocks.push(
-        mediaType
-          ? image(block.data, mediaType)
-          : { type: "text", text: `[unsupported image: ${block.mimeType}]` },
-      );
-    }
-  }
-  return blocks;
+function piContent<I>(
+  content: ai.UserMessage["content"],
+  image: (data: string, mediaType: MediaType) => I,
+): (Text | I)[] {
+  const blocks = typeof content === "string" ? [text(content)] : content;
+  return blocks.flatMap((b): (Text | I)[] => {
+    if (b.type === "text") return b.text ? [text(b.text)] : [];
+    if (!b.data || !b.mimeType) return [];
+    if (!MEDIA_TYPES.includes(b.mimeType))
+      return [text(`[unsupported image: ${b.mimeType}]`)];
+    return [image(b.data, b.mimeType as MediaType)];
+  });
 }
 
-const contentBlocks = (
-  content: UserMessage["content"],
-): (TextBlock | ImageBlock)[] =>
-  piContent(content, (data, media_type) => ({
+const apiContent = (content: ai.UserMessage["content"]) =>
+  piContent<Image>(content, (data, media_type) => ({
     type: "image",
     source: { type: "base64", media_type, data },
   }));
 
-export function mcpResult(message: ToolResultMessage): CallToolResult {
+export function mcpResult(message: ai.ToolResultMessage): CallToolResult {
   const content = piContent(message.content, (data, mimeType) => ({
     type: "image" as const,
     data,
     mimeType,
   }));
   return {
-    content: content.length ? content : [{ type: "text", text: "" }],
-    ...(message.isError ? { isError: true } : {}),
+    content: content.length ? content : [text("")],
+    ...(message.isError && { isError: true }),
   };
 }
 
-function userUnit(blocks: Block[]): UserUnit {
-  const text = textOf(blocks);
-  const images = blocks.filter((b) => b.type === "image").length;
-  return {
-    kind: "user",
-    text,
-    images,
-    content: images ? blocks : text || "[empty]",
-  };
-}
-
-function assistantBlocks(message: AssistantMessage, model: string): Block[] {
+function assistantBlocks(message: ai.AssistantMessage, model: string) {
   // Thinking is replayed only with a signature this account's Claude issued for this model.
-  const replayThinking =
-    message.provider === PROVIDER && message.model === model;
-
-  const blocks: Block[] = [];
-  for (const block of message.content) {
+  const replay = message.provider === PROVIDER && message.model === model;
+  return message.content.flatMap((b): Block[] => {
     // A progress update pi shows as text goes back as the signed block it came as.
-    if (block.type === "text" && block.text)
-      blocks.push(
-        replayThinking && isNarration(block.textSignature)
-          ? {
-              type: "thinking",
-              thinking: block.text,
-              signature: block.textSignature,
-            }
-          : { type: "text", text: block.text },
-      );
-    else if (
-      block.type === "thinking" &&
-      replayThinking &&
-      block.thinkingSignature
-    ) {
-      blocks.push(
-        block.redacted
-          ? { type: "redacted_thinking", data: block.thinkingSignature }
-          : {
-              type: "thinking",
-              thinking: block.thinking ?? "",
-              signature: block.thinkingSignature,
-            },
-      );
-    } else if (block.type === "toolCall") {
-      blocks.push({
-        type: "tool_use",
-        id: sanitizeId(block.id),
-        name: block.name,
-        input: block.arguments ?? {},
+    if (b.type === "text" && replay && isNarration(b.textSignature))
+      return [
+        { type: "thinking", thinking: b.text, signature: b.textSignature },
+      ];
+    if (b.type === "text") return b.text ? [text(b.text)] : [];
+    if (b.type === "toolCall") {
+      const input = b.arguments ?? {};
+      return [{ type: "tool_use", id: sanitizeId(b.id), name: b.name, input }];
+    }
+    const signature = replay ? b.thinkingSignature : undefined;
+    if (!signature) return [];
+    if (b.redacted) return [{ type: "redacted_thinking", data: signature }];
+    return [{ type: "thinking", thinking: b.thinking ?? "", signature }];
+  });
+}
+
+const user = (content: Content): Entry => ({
+  type: "user",
+  message: { role: "user", content },
+});
+
+/** pi's history as Claude Code would record it, but not yet chained. Leaves
+ *  out what pi-ai's own providers leave out when they replay history. */
+export function piEntries(messages: readonly ai.Message[], model: string) {
+  const entries: Entry[] = [];
+  let unanswered: string[] = [];
+  const answer = (id: string, isError: boolean, content: Result["content"]) => {
+    unanswered = unanswered.filter((call) => call !== id);
+    const block: Result = { tool_use_id: id, type: "tool_result", content };
+    entries.push(user([isError ? { ...block, is_error: true } : block]));
+  };
+  // The API rejects a tool call left unanswered.
+  const answerAll = () =>
+    unanswered.forEach((id) => answer(id, true, [text(NO_RESULT)]));
+
+  for (const message of messages) {
+    if (message.role === "toolResult") {
+      const id = sanitizeId(message.toolCallId);
+      const blocks = apiContent(message.content);
+      const empty = text(NO_OUTPUT[message.isError ? 1 : 0]!);
+      if (unanswered.includes(id))
+        answer(id, message.isError, blocks.length ? blocks : [empty]);
+    } else if (message.role === "user") {
+      answerAll();
+      const blocks = apiContent(message.content);
+      const images = blocks.some((b) => b.type === "image");
+      entries.push(user(images ? blocks : textOf(blocks) || "[empty]"));
+    } else if (message.role === "assistant") {
+      const failed = ["error", "aborted"].includes(message.stopReason);
+      const content = failed ? [] : assistantBlocks(message, model);
+      if (!content.length) continue;
+      answerAll();
+      unanswered = toolUses(content).map((b) => b.id);
+      const hash = createHash("sha256").update(JSON.stringify(content));
+      entries.push({
+        type: "assistant",
+        message: {
+          model: message.model,
+          id:
+            message.responseId ?? `msg_imp_${hash.digest("hex").slice(0, 24)}`,
+          type: "message",
+          role: "assistant",
+          content,
+          stop_reason: unanswered.length ? "tool_use" : "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        },
       });
     }
   }
-  return blocks;
+  answerAll();
+  return entries;
 }
 
-function toolResult(
-  id: string,
-  text: string,
-  isError: boolean | undefined,
-  content: ToolResultBlock["content"],
-): ToolResult {
-  const block: ToolResultBlock = {
-    tool_use_id: id,
-    type: "tool_result",
-    content,
-  };
-  return { text, block: isError ? { ...block, is_error: true } : block };
+interface Unit {
+  /** A step's message id. */
+  id?: string;
+  blocks: Block[];
+  results: Map<string, { text: string; isError: boolean }>;
+  /** The index of its last entry. */
+  end: number;
 }
 
-/** Leaves out what pi-ai's own providers leave out when they replay history. */
-export function piUnits(messages: readonly Message[], model: string): Unit[] {
+function units(entries: readonly Entry[]): Unit[] {
   const units: Unit[] = [];
-  let step: Step | undefined;
+  entries.forEach(({ type, message, isSidechain, isMeta }, end) => {
+    if (isSidechain || !message || message.model === SYNTHETIC_MODEL) return;
+    const content = message.content ?? [];
+    const blocks = typeof content === "string" ? [text(content)] : content;
+    const last = units.at(-1);
+    const step = last?.id === undefined ? undefined : last;
 
-  for (const message of messages) {
-    if (message.role === "user") {
-      const blocks = contentBlocks(message.content);
-      const last = units.at(-1);
-      if (last?.kind === "user") {
-        const before: Block[] =
-          typeof last.content !== "string"
-            ? last.content
-            : last.text
-              ? [{ type: "text", text: last.text }]
-              : [];
-        units[units.length - 1] = userUnit([...before, ...blocks]);
-      } else units.push(userUnit(blocks));
-      step = undefined;
-    } else if (message.role === "assistant") {
-      if (message.stopReason === "error" || message.stopReason === "aborted")
-        continue;
-      const blocks = assistantBlocks(message, model);
-      if (!blocks.length) continue;
-
-      const id =
-        message.responseId ??
-        `msg_imp_${createHash("sha256").update(JSON.stringify(blocks)).digest("hex").slice(0, 24)}`;
-      step = {
-        kind: "step",
-        id,
-        model: message.model,
-        blocks,
-        results: new Map(),
-      };
-      units.push(step);
-    } else if (message.role === "toolResult") {
-      const id = sanitizeId(message.toolCallId);
-      if (!step || !callsOf(step).includes(id) || step.results.has(id))
-        continue;
-      const blocks = contentBlocks(message.content);
-      const empty = message.isError
-        ? "Tool failed with no output"
-        : "(no output)";
-      const content = blocks.length
-        ? blocks
-        : [{ type: "text" as const, text: empty }];
-      step.results.set(
-        id,
-        toolResult(id, textOf(blocks), message.isError, content),
-      );
-    }
-  }
-
-  // The API rejects a tool call left unanswered.
-  for (const unit of units)
-    if (unit.kind === "step")
-      for (const id of callsOf(unit))
-        if (!unit.results.has(id))
-          unit.results.set(
-            id,
-            toolResult(id, "", true, [
-              { type: "text", text: "[no tool result recorded]" },
-            ]),
-          );
-
-  return units;
-}
-
-function resultText({ content }: ToolResultBlock): string {
-  if (typeof content === "string") return content;
-  return Array.isArray(content)
-    ? textOf(content.filter((block) => !isImageNote(block)))
-    : "";
-}
-
-export function recordedUnits(entries: readonly Entry[]): Recorded[] {
-  const units: Recorded[] = [];
-  let step: (Step & { lastEntryIndex: number }) | undefined;
-
-  for (const [index, entry] of entries.entries()) {
-    if (entry.isSidechain || !entry.message) continue;
-    const content = entry.message.content;
-
-    if (entry.type === "assistant") {
-      if (entry.message.model === SYNTHETIC_MODEL) continue;
-      // An id nothing matches.
-      const id = entry.message.id ?? "";
-      const blocks: Block[] = Array.isArray(content) ? content : [];
-
-      // Claude Code writes each block of a message as an entry of its own.
-      if (step?.id === id && !step.results.size) step.blocks.push(...blocks);
+    if (type === "assistant") {
+      // Claude Code writes each block of a message as an entry of its own. An
+      // id nothing matches stands in for a missing one.
+      const id = message.id ?? "";
+      if (step?.id !== id || step.results.size)
+        units.push({ id, blocks: [...blocks], results: new Map(), end });
       else {
-        const model = entry.message.model ?? "";
-        step = {
-          kind: "step",
-          id,
-          model,
-          blocks: [...blocks],
-          results: new Map(),
-          lastEntryIndex: index,
-        };
-        units.push(step);
+        step.blocks.push(...blocks);
+        step.end = end;
       }
-      step.lastEntryIndex = index;
-    } else if (entry.type === "user") {
-      const blocks: Block[] =
-        typeof content === "string"
-          ? [{ type: "text", text: content }]
-          : Array.isArray(content)
-            ? content
-            : [];
-
-      for (const block of blocks) {
-        if (block.type !== "tool_result") continue;
-        const id = block.tool_use_id;
-        if (!step || !callsOf(step).includes(id) || step.results.has(id))
-          continue;
-        step.results.set(id, { text: resultText(block), block });
-        step.lastEntryIndex = index;
+    } else if (type === "user") {
+      for (const b of blocks) {
+        if (b.type !== "tool_result" || !step) continue;
+        const result = { text: textOf(b.content ?? ""), isError: !!b.is_error };
+        if (!step.results.has(b.tool_use_id))
+          step.results.set(b.tool_use_id, result);
+        step.end = end;
       }
-
       const rest = blocks.filter((b) => b.type !== "tool_result");
-      const noted =
-        entry.isMeta &&
-        (textOf(rest) === RESUME_NOTE || rest.every(isImageNote));
-      if (!rest.length || noted) continue;
-      units.push({ ...userUnit(rest), lastEntryIndex: index });
-      step = undefined;
+      const noted = isMeta && [RESUME_NOTE, ""].includes(textOf(rest));
+      if (rest.length && !noted)
+        units.push({ blocks: rest, results: new Map(), end });
     }
-  }
-
+  });
   return units;
 }
 
 /** Tool results are compared loosely where Claude Code is known to store its
  *  own rendering: a placeholder for an empty result, and a preview plus a file
- *  path for an oversized one. */
-export function sameUnit(pi: Unit, recorded: Unit): boolean {
-  if (pi.kind === "user" || recorded.kind === "user") {
-    return (
-      pi.kind === "user" &&
-      recorded.kind === "user" &&
-      pi.text === recorded.text &&
-      pi.images === recorded.images
-    );
-  }
+ *  path for an oversized one. The tool names count too: a session from when
+ *  the tools carried a server prefix is not what pi holds now. */
+function same(pi: Unit, recorded: Unit): boolean {
+  const key = ({ id, blocks }: Unit) =>
+    JSON.stringify([
+      id,
+      textOf(blocks),
+      blocks.filter((b) => b.type === "image").length,
+      toolUses(blocks).map((b) => [b.id, b.name]),
+    ]);
+  return (
+    key(pi) === key(recorded) &&
+    [...pi.results].every(([id, ours]) => {
+      const theirs = recorded.results.get(id);
+      return (
+        theirs?.isError === ours.isError &&
+        (theirs.text === ours.text ||
+          NO_OUTPUT.includes(ours.text) ||
+          theirs.text.startsWith("<persisted-output>"))
+      );
+    })
+  );
+}
 
-  // The names too: a session from when the tools carried a server prefix is
-  // not what pi holds now.
-  const names = (step: Step) => toolUses(step.blocks).map((b) => b.name);
-  if (
-    pi.id !== recorded.id ||
-    textOf(pi.blocks) !== textOf(recorded.blocks) ||
-    callsOf(pi).join() !== callsOf(recorded).join() ||
-    names(pi).join() !== names(recorded).join()
-  )
-    return false;
+/** The transcript to resume: as much of Claude Code's own as pi's history
+ *  keeps, then the rest of the history, chained as Claude Code would have
+ *  written it. Keeping Claude Code's entries, rather than rewriting them from
+ *  pi's messages, is what keeps the prompt cache: they carry context Claude
+ *  Code attached on the way out that pi never saw.
+ *
+ *  The transcript may be behind the history (a query that died never wrote its
+ *  last step), ahead (an aborted turn pi threw away) or different (pi
+ *  compacted, branched or edited). An interrupted turn leaves a marker such as
+ *  "[Request interrupted by user]", which pi has nothing to match, so the match
+ *  stops before it. Where the comparison is unsure it cuts earlier, which costs
+ *  cache and nothing else. */
+export function transcript(
+  recorded: Entry[],
+  history: Entry[],
+  sessionId: string,
+  cwd: string,
+): Entry[] {
+  const [theirs, ours] = [units(recorded), units(history)];
+  const matches = (i: number) =>
+    !!ours[i] && !!theirs[i] && same(ours[i], theirs[i]);
+  let matched = 0;
+  while (matches(matched)) matched++;
+  let kept = (theirs[matched - 1]?.end ?? -1) + 1;
+  const isMessage = (entry?: Entry) =>
+    entry?.type === "user" || entry?.type === "assistant";
+  while (matched && kept < recorded.length && !isMessage(recorded[kept]))
+    kept++;
 
-  return callsOf(pi).every((id) => {
-    const ours = pi.results.get(id);
-    const theirs = recorded.results.get(id);
-    return (
-      ours !== undefined &&
-      theirs !== undefined &&
-      !ours.block.is_error === !theirs.block.is_error &&
-      (ours.text === theirs.text ||
-        ours.text === "" ||
-        theirs.text.startsWith("<persisted-output>"))
-    );
-  });
+  const base = recorded.slice(0, kept).map((e) => ({ ...e, sessionId }));
+  const stamps = base.map((e) => Date.parse(e.timestamp ?? "") + 1 || 0);
+  let clock = Math.max(Date.now(), ...stamps);
+  let parentUuid = base.findLast(isChainLink)?.uuid ?? null;
+  const [userType, entrypoint, version] = ["external", "sdk-ts", CC_VERSION];
+  const rest = history.slice((ours[matched - 1]?.end ?? -1) + 1);
+  return base.concat(
+    rest.map(({ type, message }) => {
+      const [uuid, timestamp] = [randomUUID(), new Date(clock++).toISOString()];
+      const entry = { parentUuid, isSidechain: false, type, message, uuid };
+      parentUuid = uuid;
+      return {
+        ...entry,
+        timestamp,
+        userType,
+        entrypoint,
+        cwd,
+        sessionId,
+        version,
+        gitBranch: "HEAD",
+      };
+    }),
+  );
 }
