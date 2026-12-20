@@ -3,42 +3,18 @@ import { contentText } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Written for current Claude models, following Anthropic's prompting best practices.
-const PROMPT = new URL("prompt.md", import.meta.url);
-const SYSTEM_PROMPT = readFileSync(PROMPT, "utf8").trim();
+const systemPrompt = readFileSync(new URL("prompt.md", import.meta.url), "utf8");
 
-export default function (pi: ExtensionAPI) {
-  let titleRequest: Promise<unknown> | undefined;
-  let unexpanded: string | undefined;
-
-  pi.on("input", (e) => {
-    if (!e.streamingBehavior) unexpanded = e.text;
+// Input comes before "/skill:name text" expands and before the prompt is stored.
+export default (pi: ExtensionAPI) =>
+  pi.on("input", ({ text }, { model, modelRegistry, sessionManager }) => {
+    const started = sessionManager.getBranch().some((e) => e.type === "message" && e.message.role === "user");
+    if (started || !model || !text.trim() || pi.getSessionName()) return;
+    const content = `<request>${text.slice(0, 4000)}</request>`;
+    const messages = [{ role: "user" as const, content, timestamp: Date.now() }];
+    modelRegistry.complete(model, { systemPrompt, messages }, { cacheRetention: "none" }).then((r) => {
+      const [line = ""] = contentText(r.content).replace(/<\/?title>/g, "").trim().split("\n");
+      const title = line.replace(/^[\s"'`“”‘’]+|[\s"'`“”‘’.。]+$/g, "").slice(0, 80);
+      if (title && !pi.getSessionName()) pi.setSessionName(title);
+    }).catch(() => {}); // `pi` throws once the session is replaced.
   });
-
-  pi.on("before_agent_start", (e, ctx) => {
-    const prompt = e.messageType === "user" && (unexpanded ?? e.prompt).trim();
-    unexpanded = undefined;
-    if (e.messageType !== "user" || titleRequest || pi.getSessionName()) return;
-
-    // This run's prompt is not stored yet.
-    const isNewSession = !ctx.sessionManager
-      .getBranch()
-      .some((x) => x.type === "message" && x.message.role === "user");
-    const model = ctx.model;
-    if (!isNewSession || !model || !prompt) return;
-
-    const text = `<request>${prompt.slice(0, 4000)}</request>`;
-    const content = [{ type: "text" as const, text }];
-    const user = { role: "user" as const, content, timestamp: Date.now() };
-    const req = { systemPrompt: SYSTEM_PROMPT, messages: [user] };
-
-    titleRequest = (async () =>
-      ctx.modelRegistry.complete(model, req, { cacheRetention: "none" }))()
-      .then((r) => contentText(r.content).replace(/<\/?title>/g, ""))
-      .then((s) => s.trim().split("\n")[0].trim())
-      .then((s) => s.replace(/^["'`“”‘’]+|["'`“”‘’.。]+$/g, "").trim())
-      .then((s) => s.slice(0, 80))
-      .then((t) => t && !pi.getSessionName() && pi.setSessionName(t))
-      .catch(() => {})
-      .finally(() => (titleRequest = undefined));
-  });
-}
