@@ -1,5 +1,6 @@
-// prompt.md follows Claude Code 2.1.328's auto memory; LIMITS follow its docs.
-import { mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
+// prompt.md follows Claude Code 2.1.328's auto memory, except that what the model saves unasked waits in inbox/
+// until another session repeats it; LIMITS follow Claude Code's docs.
+import { lstat, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import * as Pi from "@earendil-works/pi-coding-agent";
 
@@ -10,6 +11,8 @@ const LIMIT = `${LIMITS.maxLines} lines or ${LIMITS.maxBytes / 1024}KB`;
 const SHORTEN =
   "keep one line per entry, move detail into memory files, and merge or drop stale entries";
 const EMPTY = "(empty: no memories saved yet)";
+// A candidate that no other session repeats within this time is dropped.
+const CANDIDATE_TTL = 30 * 24 * 60 * 60 * 1000;
 
 // Passing an unreadable index off as empty would invite the model to write a new one over it.
 const readIndex = (dir: string) =>
@@ -21,6 +24,20 @@ const isOn = (dir: string) =>
   readFile(join(dir, "config.json"), "utf8")
     .then((json) => JSON.parse(json).enabled === true)
     .catch(() => false);
+
+// Candidates are files in inbox/<session id>/, or anywhere under inbox/ if the model put them elsewhere.
+async function expire(path: string, before: number): Promise<void> {
+  const info = await lstat(path);
+  if (info.isDirectory()) {
+    for (const name of await readdir(path)) await expire(join(path, name), before);
+    await rmdir(path).catch(() => null); // only once it is empty
+  } else if (info.mtimeMs < before) await rm(path);
+}
+
+const countCandidates = (dir: string) =>
+  readdir(join(dir, "inbox"), { recursive: true, withFileTypes: true })
+    .then((entries) => entries.filter((e) => e.isFile()).length)
+    .catch(() => 0);
 
 function truncate(index: string) {
   const cut = Pi.truncateHead(index, LIMITS);
@@ -59,8 +76,11 @@ export default function (pi: Pi.ExtensionAPI) {
 
     try {
       await indexChanged(dir);
+      // A failure here leaves old candidates for the next session to drop.
+      await expire(join(dir, "inbox"), Date.now() - CANDIDATE_TTL).catch(() => null);
       const prompt = await readFile(PROMPT, "utf8");
-      const vars: Record<string, string> = { MEMORY_DIR: dir + sep, LIMIT };
+      const inbox = join(dir, "inbox", ctx.sessionManager.getSessionId());
+      const vars: Record<string, string> = { MEMORY_DIR: dir + sep, INBOX: inbox + sep, LIMIT };
       vars.INDEX = truncate(await readIndex(dir)) || EMPTY;
       return prompt.trim().replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
     } catch (error) {
@@ -114,7 +134,9 @@ export default function (pi: Pi.ExtensionAPI) {
         await reload(ctx);
         say("Auto memory is off for this project. Saved memories are kept.");
       } else if (!args.trim()) {
-        const text = `Auto memory: ${(await isOn(dir)) ? "on" : "off (turn on with /memory on)"}\n${dir}\n\n${(await readIndex(dir)) || EMPTY}`;
+        const state = (await isOn(dir)) ? "on" : "off (turn on with /memory on)";
+        const candidates = `${await countCandidates(dir)} candidate(s) in inbox/ wait for another session to repeat them`;
+        const text = `Auto memory: ${state}\n${dir}\n${candidates}\n\n${(await readIndex(dir)) || EMPTY}`;
         say(text);
       } else ctx.ui.notify("Usage: /memory [on|off]", "warning");
     },
