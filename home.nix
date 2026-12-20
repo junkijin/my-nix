@@ -2,6 +2,7 @@
 
 {
   imports = [
+    ./modules/agents
     ./modules/direnv.nix
     ./modules/fish.nix
     ./modules/fonts.nix

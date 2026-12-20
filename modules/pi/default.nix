@@ -1,5 +1,5 @@
 # Pi coding agent from its flake, configured by plain files in ./agent
-# (~/.pi/agent). Pi discovers the extensions, skills and themes there by itself;
+# (~/.pi/agent). Pi discovers the extensions and themes there by itself;
 # nothing in ./agent refers to Nix.
 { inputs, pkgs, ... }:
 let
