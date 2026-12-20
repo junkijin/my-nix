@@ -1,80 +1,37 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import * as os from "node:os";
-import {
-  type ExtensionAPI,
-  type ExtensionContext,
-  getShellConfig,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
-
-function attempt<T>(probe: () => T): T | undefined {
-  try {
-    return probe();
-  } catch {
-    return undefined;
-  }
-}
+import * as Pi from "@earendil-works/pi-coding-agent";
 
 // Synchronous: all probes together take about 15 ms.
-function firstLine(command: string, ...args: string[]): string {
-  const stdout = execFileSync(command, args, {
-    encoding: "utf8",
-    timeout: 2000,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return stdout.split("\n")[0].trim();
+const PROBE = { encoding: "utf8", timeout: 2000 } as const;
+const firstLine = (cmd: string, arg: string) =>
+  spawnSync(cmd, [arg], PROBE).stdout?.split("\n")[0].trim();
+
+function shell(label: string, locate: () => string | null | undefined) {
+  try {
+    const path = locate();
+    const version = path && firstLine(path, "--version");
+    return path && `${label}: ${version ? `${path} (${version})` : path}`;
+  } catch {}
 }
 
-function productName(): string | undefined {
-  switch (process.platform) {
-    case "darwin":
-      return `macOS ${firstLine("sw_vers", "-productVersion")}`;
-    case "linux":
-      return readFileSync("/etc/os-release", "utf8").match(
-        /^PRETTY_NAME=(["']?)(.+)\1$/m,
-      )?.[2];
-    case "win32":
-      return os.version();
-  }
-}
-
-function describeShell(shell: string): string {
-  const version = attempt(() => firstLine(shell, "--version"));
-  return version ? `${shell} (${version})` : shell;
-}
-
-function bashToolShell(ctx: ExtensionContext): string {
-  const settings = SettingsManager.create(ctx.cwd, undefined, {
-    projectTrusted: ctx.isProjectTrusted(),
-  });
-  return getShellConfig(settings.getShellPath()).shell;
-}
-
-function collect(ctx: ExtensionContext): string {
+function collect(ctx: Pi.ExtensionContext) {
+  const trust = { projectTrusted: ctx.isProjectTrusted() };
+  const settings = Pi.SettingsManager.create(ctx.cwd, undefined, trust);
+  const bash = () => Pi.getShellConfig(settings.getShellPath()).shell;
+  const user = () => process.env.SHELL || os.userInfo().shell;
+  const userLabel = `User shell${process.env.SHELL ? "" : " (login shell)"}`;
   const kernel = `${os.type()} ${os.release()}`;
-  const name = attempt(productName);
-  const bash = attempt(() => bashToolShell(ctx));
-  const loginShell = process.env.SHELL
-    ? undefined
-    : attempt(() => os.userInfo().shell);
-  const user = process.env.SHELL || loginShell;
-
-  return [
-    `Operating system: ${name ? `${name} (${kernel}, ${os.arch()})` : `${kernel} (${os.arch()})`}`,
-    bash && `Bash tool shell: ${describeShell(bash)}`,
-    user &&
-      `User shell${loginShell ? " (login shell)" : ""}: ${describeShell(user)}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const macOS = firstLine("sw_vers", "-productVersion");
+  const host = `Operating system: ${macOS ? `macOS ${macOS} (${kernel}, ` : `${kernel} (`}${os.arch()})`;
+  const lines = [host, shell("Bash tool shell", bash), shell(userLabel, user)];
+  return lines.filter(Boolean).join("\n");
 }
 
-export default function (pi: ExtensionAPI) {
+export default (pi: Pi.ExtensionAPI) => {
   // Pi rebuilds the sections every run, and a section that changes makes it send a prompt patch.
-  let environment: string | undefined;
+  let cached: string | undefined;
   pi.on("before_agent_start", (event, ctx) => {
-    event.systemPromptOptions.sections.environment = environment ??=
-      collect(ctx);
+    event.systemPromptOptions.sections.environment = cached ??= collect(ctx);
   });
-}
+};
