@@ -5,7 +5,6 @@ const KEY = Symbol("compact-tools");
 const RUNNING = ["muted", "toolPendingBg"] as const;
 const FAILED = ["error", "toolErrorBg"] as const;
 const DONE = ["success", "toolSuccessBg"] as const;
-const BEYOND_ANY_TERMINAL_WIDTH = 1000;
 
 // Even when collapsed: bash and codemode run timers in their renderers.
 function run(ctx: any, key: string, fn?: Function, ...args: unknown[]) {
@@ -31,15 +30,8 @@ export default (pi: ExtensionAPI) =>
         const [fg, bg] = ctx.isPartial ? RUNNING : ctx.isError ? FAILED : DONE;
 
         if (!ctx.expanded) {
-          const keys = typeof args === "object" && Object.keys(args ?? {});
-          const raw = keys && !keys.length ? "" : JSON.stringify(args);
-          const json = tui.replaceControlCharacters(
-            raw?.slice(0, BEYOND_ANY_TERMINAL_WIDTH) ?? "",
-          );
-
           const title = theme.fg(ctx.isPartial ? "muted" : "text", name);
-          const dim = json && ` ${theme.fg("dim", json)}`;
-          const row = `${theme.fg(fg, "❯")} ${title}${dim}`;
+          const row = `${theme.fg(fg, "❯")} ${title}`;
           return new tui.TruncatedText(row, ctx.outputPad, 0);
         }
 
