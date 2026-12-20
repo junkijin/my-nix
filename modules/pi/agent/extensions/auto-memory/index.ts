@@ -4,15 +4,11 @@ import { lstat, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "nod
 import { basename, dirname, join, sep } from "node:path";
 import * as Pi from "@earendil-works/pi-coding-agent";
 
-const PROMPT = new URL("prompt.md", import.meta.url);
-const GIT_ARGS = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
 const LIMITS = { maxLines: 200, maxBytes: 25 * 1024 };
 const LIMIT = `${LIMITS.maxLines} lines or ${LIMITS.maxBytes / 1024}KB`;
 const SHORTEN =
   "keep one line per entry, move detail into memory files, and merge or drop stale entries";
 const EMPTY = "(empty: no memories saved yet)";
-// A candidate that no other session repeats within this time is dropped.
-const CANDIDATE_TTL = 30 * 24 * 60 * 60 * 1000;
 
 // Passing an unreadable index off as empty would invite the model to write a new one over it.
 const readIndex = (dir: string) =>
@@ -34,30 +30,18 @@ async function expire(path: string, before: number): Promise<void> {
   } else if (info.mtimeMs < before) await rm(path);
 }
 
-const countCandidates = (dir: string) =>
-  readdir(join(dir, "inbox"), { recursive: true, withFileTypes: true })
-    .then((entries) => entries.filter((e) => e.isFile()).length)
-    .catch(() => 0);
-
-function truncate(index: string) {
-  const cut = Pi.truncateHead(index, LIMITS);
-  if (!cut.truncated) return index;
-  return `${cut.content}\n\n> WARNING: MEMORY.md is over its read limit (${LIMIT}). Only the first ${cut.outputLines} of ${cut.totalLines} lines (${cut.outputBytes} of ${cut.totalBytes} bytes) are loaded. Shorten it: ${SHORTEN}.`;
-}
-
 export default function (pi: Pi.ExtensionAPI) {
   if (process.env.PI_AUTO_MEMORY === "0") return;
 
   // Pi creates a new extension instance when the session or its working directory changes.
   let cached: Promise<string> | undefined;
-  const memoryDir = (ctx: Pi.ExtensionContext) => (cached ??= resolveDir(ctx));
+  const memoryDir = (ctx: Pi.ExtensionContext) => (cached ??= resolveDir(ctx.cwd));
 
-  async function resolveDir({ cwd }: Pi.ExtensionContext) {
-    const options = { cwd, timeout: 2000 };
-    const git = await pi.exec("git", GIT_ARGS, options).catch(() => null);
+  async function resolveDir(cwd: string) {
+    const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    const git = await pi.exec("git", args, { cwd, timeout: 2000 }).catch(() => null);
     const common = git?.code === 0 ? git.stdout.trim() : "";
     const root = basename(common) === ".git" ? dirname(common) : common || cwd; // submodule or bare repository
-
     // Not [^A-Za-z0-9]: "/문서" and "/자료" would get the same slug.
     const slug = root.replace(/[^\p{L}\p{N}]/gu, "-");
     // With no setting to move it, a cloned repository can neither ship memories nor redirect them.
@@ -76,16 +60,21 @@ export default function (pi: Pi.ExtensionAPI) {
 
     try {
       await indexChanged(dir);
-      // A failure here leaves old candidates for the next session to drop.
-      await expire(join(dir, "inbox"), Date.now() - CANDIDATE_TTL).catch(() => null);
-      const prompt = await readFile(PROMPT, "utf8");
-      const inbox = join(dir, "inbox", ctx.sessionManager.getSessionId());
-      const vars: Record<string, string> = { MEMORY_DIR: dir + sep, INBOX: inbox + sep, LIMIT };
-      vars.INDEX = truncate(await readIndex(dir)) || EMPTY;
+      // Candidates no other session repeats within 30 days are dropped; a failure leaves them for the next session.
+      await expire(join(dir, "inbox"), Date.now() - 30 * 24 * 60 * 60 * 1000).catch(() => null);
+      const prompt = await readFile(new URL("prompt.md", import.meta.url), "utf8");
+      const index = Pi.truncateHead(await readIndex(dir), LIMITS);
+      const vars: Record<string, string> = {
+        MEMORY_DIR: dir + sep,
+        INBOX: join(dir, "inbox", ctx.sessionManager.getSessionId()) + sep,
+        LIMIT,
+        INDEX: index.truncated
+          ? `${index.content}\n\n> WARNING: MEMORY.md is over its read limit (${LIMIT}). Only the first ${index.outputLines} of ${index.totalLines} lines (${index.outputBytes} of ${index.totalBytes} bytes) are loaded. Shorten it: ${SHORTEN}.`
+          : index.content || EMPTY,
+      };
       return prompt.trim().replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
     } catch (error) {
-      const message = `Auto memory could not load for this session: ${(error as Error).message}`;
-      ctx.ui.notify(message, "warning");
+      ctx.ui.notify(`Auto memory could not load for this session: ${(error as Error).message}`, "warning");
     }
   }
 
@@ -126,18 +115,17 @@ export default function (pi: Pi.ExtensionAPI) {
       if (args.trim() === "on") {
         await mkdir(dir, { recursive: true });
         await writeFile(file, '{"enabled":true}\n');
-        if (await reload(ctx))
-          say(`Auto memory is on for this project (${file}).`);
+        if (await reload(ctx)) say(`Auto memory is on for this project (${file}).`);
       } else if (args.trim() === "off") {
         await rm(file, { force: true });
         await rmdir(dir).catch(() => null);
-        await reload(ctx);
+        section = undefined;
         say("Auto memory is off for this project. Saved memories are kept.");
       } else if (!args.trim()) {
         const state = (await isOn(dir)) ? "on" : "off (turn on with /memory on)";
-        const candidates = `${await countCandidates(dir)} candidate(s) in inbox/ wait for another session to repeat them`;
-        const text = `Auto memory: ${state}\n${dir}\n${candidates}\n\n${(await readIndex(dir)) || EMPTY}`;
-        say(text);
+        const inbox = await readdir(join(dir, "inbox"), { recursive: true, withFileTypes: true }).catch(() => []);
+        const candidates = `${inbox.filter((e) => e.isFile()).length} candidate(s) in inbox/ wait for another session to repeat them`;
+        say(`Auto memory: ${state}\n${dir}\n${candidates}\n\n${(await readIndex(dir)) || EMPTY}`);
       } else ctx.ui.notify("Usage: /memory [on|off]", "warning");
     },
   });
