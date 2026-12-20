@@ -1,9 +1,10 @@
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { Tool } from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { MCP_SERVER } from "./convert.ts";
 
 export type ServableTool = Tool<{ type: "object" }>;
+
+const MCP_SERVER = "pi";
 
 /** Not documented. */
 const TOOL_USE_ID = "claudecode/toolUseId";

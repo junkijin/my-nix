@@ -1,105 +1,103 @@
 // pi keeps custom entries from the model and copies them into a fork. So a
 // restarted pi resumes the same Claude Code session, and a fork starts from its
 // parent's. Losing the pointer only costs a rewrite from pi's history.
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
 import {
-  getAgentDir,
-  type CustomEntry,
+  getShellConfig,
+  SettingsManager,
+  type ExtensionAPI,
+  type ExtensionContext,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { SessionState } from "./reconcile.ts";
 
-export const STATE_ENTRY = "claude-code-session";
+const STATE_ENTRY = "claude-code-session";
+
+export interface SessionState {
+  ccSessionId: string;
+  cwd: string;
+  model: string;
+  owned: boolean;
+}
 
 type Pointer = Omit<SessionState, "owned"> & { piSessionId: string };
 
-const POINTER_FIELDS = {
-  ccSessionId: "string",
-  cwd: "string",
-  model: "string",
-  piSessionId: "string",
-} satisfies { [Field in keyof Pointer]: "string" };
-
-function isPointerEntry(entry: SessionEntry): entry is CustomEntry<Pointer> {
-  if (entry.type !== "custom" || entry.customType !== STATE_ENTRY) return false;
-  const data: unknown = entry.data;
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    Object.entries(POINTER_FIELDS).every(
-      ([field, type]) => typeof Reflect.get(data, field) === type,
-    )
-  );
+interface Session {
+  cwd?: string;
+  bashToolShell?: string;
+  save?: (pointer: Pointer) => void;
+  state?: SessionState | null;
 }
 
-const states = new Map<string, SessionState | null>();
-const savers = new Map<string, (pointer: Pointer) => void>();
-const cwds = new Map<string, string>();
-const bashToolShells = new Map<string, string>();
+const sessions = new Map<string, Session>();
+
+function pointerIn(entry: SessionEntry): Pointer | undefined {
+  if (entry.type !== "custom" || entry.customType !== STATE_ENTRY) return;
+  const data: unknown = entry.data;
+  const fields = ["ccSessionId", "cwd", "model", "piSessionId"];
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    fields.every((field) => typeof Reflect.get(data, field) === "string")
+  )
+    return data as Pointer;
+}
+
+function bashToolShell(ctx: ExtensionContext): string | undefined {
+  try {
+    const settings = SettingsManager.create(ctx.cwd, undefined, {
+      projectTrusted: ctx.isProjectTrusted(),
+    });
+    return getShellConfig(settings.getShellPath()).shell;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The last pointer written wins, whichever branch it is on: it names the
  *  Claude Code session used last. */
-export function bindSession(
-  piSessionId: string,
-  cwd: string,
-  bashToolShell: string | undefined,
-  allEntries: readonly SessionEntry[],
-  save: (pointer: Pointer) => void,
-): void {
-  cwds.set(piSessionId, cwd);
-  if (bashToolShell) bashToolShells.set(piSessionId, bashToolShell);
-  else bashToolShells.delete(piSessionId);
-  savers.set(piSessionId, save);
-
-  if (states.has(piSessionId)) return;
-  const pointer = allEntries.findLast(isPointerEntry)?.data;
-  if (!pointer) return void states.set(piSessionId, null);
-
-  // Field by field: an entry from an earlier version carries more than these.
-  const { ccSessionId, cwd: sessionCwd, model, piSessionId: writer } = pointer;
-  states.set(piSessionId, {
-    ccSessionId,
-    cwd: sessionCwd,
-    model,
-    owned: writer === piSessionId,
+export function bindSession(ctx: ExtensionContext, pi: ExtensionAPI): void {
+  const piSessionId = ctx.sessionManager.getSessionId();
+  let state = sessions.get(piSessionId)?.state;
+  if (state === undefined) {
+    const entries = ctx.sessionManager.getEntries();
+    const pointer = entries.map(pointerIn).findLast(Boolean);
+    // Field by field: an entry from an earlier version carries more than these.
+    state = pointer && {
+      ccSessionId: pointer.ccSessionId,
+      cwd: pointer.cwd,
+      model: pointer.model,
+      owned: pointer.piSessionId === piSessionId,
+    };
+  }
+  sessions.set(piSessionId, {
+    cwd: ctx.cwd,
+    bashToolShell: bashToolShell(ctx),
+    save: (pointer) => pi.appendEntry(STATE_ENTRY, pointer),
+    state: state ?? null,
   });
 }
 
 export function unbindSession(piSessionId: string): void {
-  states.delete(piSessionId);
-  savers.delete(piSessionId);
-  cwds.delete(piSessionId);
-  bashToolShells.delete(piSessionId);
+  sessions.delete(piSessionId);
 }
 
-export const loadState = (piSessionId: string): SessionState | null =>
-  states.get(piSessionId) ?? null;
+export function sessionFor(piSessionId: string | undefined) {
+  const session = (piSessionId && sessions.get(piSessionId)) || {};
+  return {
+    cwd: session.cwd ?? process.cwd(),
+    bashToolShell: session.bashToolShell,
+    state: session.state ?? null,
+  };
+}
 
 export function saveState(piSessionId: string, state: SessionState): void {
-  if (states.get(piSessionId) === state) return;
-  states.set(piSessionId, state);
+  const session = sessions.get(piSessionId) ?? {};
+  if (session.state === state) return;
+  sessions.set(piSessionId, { ...session, state });
 
   const { owned: _owned, ...pointer } = state;
   // A session that is going away may no longer take entries; the state in
   // memory still serves it.
   try {
-    savers.get(piSessionId)?.({ ...pointer, piSessionId });
+    session.save?.({ ...pointer, piSessionId });
   } catch {}
-}
-
-export const cwdFor = (piSessionId: string | undefined) =>
-  (piSessionId ? cwds.get(piSessionId) : undefined) ?? process.cwd();
-
-export const bashToolShellFor = (piSessionId: string | undefined) =>
-  piSessionId ? bashToolShells.get(piSessionId) : undefined;
-
-const DEBUG = process.env.CLAUDE_CODE_PROVIDER_DEBUG === "1";
-
-export function debug(...parts: unknown[]): void {
-  if (!DEBUG) return;
-  appendFileSync(
-    join(getAgentDir(), "claude-code-debug.log"),
-    `${new Date().toISOString()} ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}\n`,
-  );
 }
