@@ -14,9 +14,10 @@ import {
   type ToolCall,
 } from "@earendil-works/pi-ai";
 import { fallbackCost } from "./cc.ts";
-import { SYNTHETIC_MODEL } from "./convert.ts";
+import { isNarration, SYNTHETIC_MODEL } from "./convert.ts";
 
 type Block = AssistantMessage["content"][number];
+type TextBlock = Extract<Block, { type: "text" }>;
 
 type StreamEvent = SDKPartialAssistantMessage["event"];
 type ApiMessage = SDKAssistantMessage["message"];
@@ -52,6 +53,17 @@ function refusal(
 
 const isJsonObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A progress update, shown and recorded as the text it is. It keeps its
+ *  signature so that convert.ts can send back the block Claude sent. */
+function narration(
+  thinking: string | undefined,
+  signature: string | undefined,
+): TextBlock | undefined {
+  return thinking?.trim() && isNarration(signature)
+    ? { type: "text", text: thinking, textSignature: signature }
+    : undefined;
+}
 
 export function emptyOutput(model: Model<Api>): AssistantMessage {
   return {
@@ -121,6 +133,22 @@ export class Turn {
       this.stream.push({ type: "start", partial: this.output });
     }
     this.stream.push(event);
+  }
+
+  private pushText(contentIndex: number, text: string): void {
+    this.push({ type: "text_start", contentIndex, partial: this.output });
+    this.push({
+      type: "text_delta",
+      contentIndex,
+      delta: text,
+      partial: this.output,
+    });
+    this.push({
+      type: "text_end",
+      contentIndex,
+      content: text,
+      partial: this.output,
+    });
   }
 
   /** Claude Code answers a call to a tool we do not serve by itself, and never
@@ -300,14 +328,21 @@ export class Turn {
             content: block.text,
             partial: this.output,
           });
-        else if (block.type === "thinking")
-          this.push({
-            type: "thinking_end",
-            contentIndex,
-            content: block.thinking,
-            partial: this.output,
-          });
-        else if (block.type === "toolCall") {
+        else if (block.type === "thinking") {
+          // Its signature comes last; until then a progress update streams as
+          // thinking, and a text_start puts the text in its place.
+          const note = narration(block.thinking, block.thinkingSignature);
+          if (note) {
+            this.content[contentIndex] = note;
+            this.pushText(contentIndex, note.text);
+          } else
+            this.push({
+              type: "thinking_end",
+              contentIndex,
+              content: block.thinking,
+              partial: this.output,
+            });
+        } else if (block.type === "toolCall") {
           if (args?.text) Object.assign(block, args.finish());
           this.toolCalls.push(block.id);
           this.push({
@@ -373,21 +408,16 @@ export class Turn {
 
     for (const block of message.content ?? []) {
       const contentIndex = this.content.length;
-      if (block.type === "text") {
+      const note =
+        block.type === "thinking"
+          ? narration(block.thinking, block.signature)
+          : undefined;
+      if (note) {
+        this.content.push(note);
+        this.pushText(contentIndex, note.text);
+      } else if (block.type === "text") {
         this.content.push({ type: "text", text: block.text });
-        this.push({ type: "text_start", contentIndex, partial: this.output });
-        this.push({
-          type: "text_delta",
-          contentIndex,
-          delta: block.text,
-          partial: this.output,
-        });
-        this.push({
-          type: "text_end",
-          contentIndex,
-          content: block.text,
-          partial: this.output,
-        });
+        this.pushText(contentIndex, block.text);
       } else if (block.type === "thinking") {
         this.content.push({
           type: "thinking",

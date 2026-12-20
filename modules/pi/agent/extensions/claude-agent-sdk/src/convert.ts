@@ -66,6 +66,54 @@ export type Recorded = Unit & { lastEntryIndex: number };
 
 const sanitizeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_");
 
+/** The bytes of the first length-delimited `field` in a protobuf message. */
+function protoField(buf: Buffer, field: number): Buffer | undefined {
+  let pos = 0;
+  const varint = (): number => {
+    let value = 0;
+    for (let shift = 0; ; shift += 7) {
+      const byte = buf[pos++];
+      if (byte === undefined || shift > 49) throw new RangeError("bad varint");
+      value += (byte & 0x7f) * 2 ** shift;
+      if (byte < 0x80) return value;
+    }
+  };
+
+  while (pos < buf.length) {
+    const key = varint();
+    const wire = key % 8;
+    if (wire === 0) varint();
+    else if (wire === 1) pos += 8;
+    else if (wire === 5) pos += 4;
+    else if (wire !== 2) return undefined;
+    else {
+      const length = varint();
+      if (pos + length > buf.length) return undefined;
+      if (Math.floor(key / 8) === field) return buf.subarray(pos, pos + length);
+      pos += length;
+    }
+  }
+  return undefined;
+}
+
+/** Claude 5 models send the notes they write for the user between tool calls
+ *  (progress updates) as signed thinking blocks, which summarized thinking
+ *  cannot tell from reasoning. Only the signature can: field 2 → 1 → 8 of the
+ *  protobuf names the block kind, `narration` for a note. Undocumented; if it
+ *  moves, the notes show as thinking again. */
+export function isNarration(
+  signature: string | undefined,
+): signature is string {
+  if (!signature) return false;
+  try {
+    let kind: Buffer | undefined = Buffer.from(signature, "base64");
+    for (const field of [2, 1, 8]) kind = kind && protoField(kind, field);
+    return kind?.toString("utf8") === "narration";
+  } catch {
+    return false;
+  }
+}
+
 type MediaType = Extract<
   ImageBlock["source"],
   { type: "base64" }
@@ -138,8 +186,17 @@ function assistantBlocks(message: AssistantMessage, model: string): Block[] {
 
   const blocks: Block[] = [];
   for (const block of message.content) {
+    // A progress update pi shows as text goes back as the signed block it came as.
     if (block.type === "text" && block.text)
-      blocks.push({ type: "text", text: block.text });
+      blocks.push(
+        replayThinking && isNarration(block.textSignature)
+          ? {
+              type: "thinking",
+              thinking: block.text,
+              signature: block.textSignature,
+            }
+          : { type: "text", text: block.text },
+      );
     else if (
       block.type === "thinking" &&
       replayThinking &&
