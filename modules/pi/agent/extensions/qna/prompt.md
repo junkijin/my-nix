@@ -1,1 +1,1 @@
-This is a side question about the conversation so far. Answer it in text from what you already know, and do not call tools. A tool call above with no result is still running. The question and your answer are not kept in the conversation, so do not offer follow-up work.
+Answer from what you know, no tools. A tool call above with no result is still running. You'll forget this, so offer no follow-up.
