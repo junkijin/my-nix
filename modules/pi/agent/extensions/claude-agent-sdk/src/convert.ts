@@ -56,7 +56,7 @@ export type Entry = cc.SessionStoreEntry & {
 const text = (text: string): Text => ({ type: "text", text });
 
 /** Without the notes where Claude Code tells the model it saved an image. */
-export const textOf = (content: string | { type: string; text?: unknown }[]) =>
+const textOf = (content: string | { type: string; text?: unknown }[]) =>
   typeof content === "string"
     ? content
     : content
@@ -270,24 +270,18 @@ function same(pi: Unit, recorded: Unit): boolean {
   );
 }
 
-/** The transcript to resume: as much of Claude Code's own as pi's history
- *  keeps, then the rest of the history, chained as Claude Code would have
- *  written it. Keeping Claude Code's entries, rather than rewriting them from
- *  pi's messages, is what keeps the prompt cache: they carry context Claude
- *  Code attached on the way out that pi never saw.
- *
- *  The transcript may be behind the history (a query that died never wrote its
- *  last step), ahead (an aborted turn pi threw away) or different (pi
- *  compacted, branched or edited). An interrupted turn leaves a marker such as
- *  "[Request interrupted by user]", which pi has nothing to match, so the match
- *  stops before it. Where the comparison is unsure it cuts earlier, which costs
- *  cache and nothing else. */
-export function transcript(
-  recorded: Entry[],
-  history: Entry[],
-  sessionId: string,
-  cwd: string,
-): Entry[] {
+/** What of Claude Code's transcript pi's history keeps. Keeping Claude Code's
+ *  entries, rather than rewriting them from pi's messages, is what keeps the
+ *  prompt cache: they carry context Claude Code attached on the way out that
+ *  pi never saw. The transcript may be behind the history (a query that died
+ *  never wrote its last step), ahead (an aborted turn pi threw away) or
+ *  different (pi compacted, branched or edited). An interrupted turn leaves a
+ *  marker such as "[Request interrupted by user]", which pi has nothing to
+ *  match, so the match stops before it. Where the comparison is unsure it cuts
+ *  earlier, which costs cache and nothing else. `whole` is whether all of the
+ *  transcript is kept, `fork` where a copy of what is kept ends, and `rest` the
+ *  history after it. */
+export function reconcile(recorded: Entry[], history: Entry[]) {
   const [theirs, ours] = [units(recorded), units(history)];
   const matches = (i: number) =>
     !!ours[i] && !!theirs[i] && same(ours[i], theirs[i]);
@@ -299,27 +293,39 @@ export function transcript(
   while (matched && kept < recorded.length && !isMessage(recorded[kept]))
     kept++;
 
-  const base = recorded.slice(0, kept).map((e) => ({ ...e, sessionId }));
+  const cut = recorded.slice(0, kept).findLast(isChainLink);
+  const last = recorded.findLast(isChainLink);
+  return {
+    rest: history.slice((ours[matched - 1]?.end ?? -1) + 1),
+    whole: matched > 0 && kept === recorded.length,
+    fork: cut && (cut === last ? {} : { upToMessageId: cut.uuid }),
+  };
+}
+
+/** Entries to add after `base`, chained as Claude Code would have written them. */
+export function chain(
+  base: Entry[],
+  rest: Entry[],
+  sessionId: string,
+  cwd: string,
+): Entry[] {
   const stamps = base.map((e) => Date.parse(e.timestamp ?? "") + 1 || 0);
   let clock = Math.max(Date.now(), ...stamps);
   let parentUuid = base.findLast(isChainLink)?.uuid ?? null;
   const [userType, entrypoint, version] = ["external", "sdk-ts", CC_VERSION];
-  const rest = history.slice((ours[matched - 1]?.end ?? -1) + 1);
-  return base.concat(
-    rest.map(({ type, message }) => {
-      const [uuid, timestamp] = [randomUUID(), new Date(clock++).toISOString()];
-      const entry = { parentUuid, isSidechain: false, type, message, uuid };
-      parentUuid = uuid;
-      return {
-        ...entry,
-        timestamp,
-        userType,
-        entrypoint,
-        cwd,
-        sessionId,
-        version,
-        gitBranch: "HEAD",
-      };
-    }),
-  );
+  return rest.map(({ type, message }) => {
+    const [uuid, timestamp] = [randomUUID(), new Date(clock++).toISOString()];
+    const entry = { parentUuid, isSidechain: false, type, message, uuid };
+    parentUuid = uuid;
+    return {
+      ...entry,
+      timestamp,
+      userType,
+      entrypoint,
+      cwd,
+      sessionId,
+      version,
+      gitBranch: "HEAD",
+    };
+  });
 }

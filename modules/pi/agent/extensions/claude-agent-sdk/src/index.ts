@@ -43,8 +43,12 @@ const queries = new Map<string, LiveQuery>();
 const store: cc.SessionStore = {
   load: async ({ sessionId, subpath }) =>
     (!subpath && transcripts.get(sessionId)) || null,
-  append: async ({ sessionId, subpath }, entries) =>
-    void (!subpath && transcripts.get(sessionId)?.push(...entries)),
+  append: async ({ sessionId, subpath }, entries) => {
+    if (subpath) return;
+    const transcript = transcripts.get(sessionId) ?? [];
+    transcripts.set(sessionId, transcript);
+    transcript.push(...entries);
+  },
 };
 
 const anthropic = ai.anthropicMessagesApi();
@@ -334,15 +338,23 @@ class LiveQuery {
     const session = sessions.get(options?.sessionId ?? "");
     const { cwd = process.cwd(), shell, transcript: held } = session ?? {};
 
-    // A call of its own leaves the session's transcript as it was.
-    const id = randomUUID();
-    const recorded =
-      (held?.model === model.id && transcripts.get(held.id)) || [];
-    transcripts.set(id, convert.transcript(recorded, history, id, cwd));
-    if (session && !this.detached) {
-      transcripts.delete(held?.id ?? "");
-      session.transcript = { id, model: model.id };
+    // The transcript held is extended where all of it matches; otherwise what
+    // matches is copied. A call of its own copies it whatever the match, to
+    // leave it as it was. Which entries a copy may carry is the SDK's
+    // forkSession's business.
+    const own = held?.model === model.id ? held.id : undefined;
+    const recorded = (own && transcripts.get(own)) || [];
+    const { rest, whole, fork } = convert.reconcile(recorded, history);
+    let id = own;
+    if (!id || !whole || this.detached) {
+      const copy = { ...fork, dir: cwd, sessionStore: store };
+      id = fork ? (await sdk.forkSession(own!, copy)).sessionId : randomUUID();
+      transcripts.set(id, transcripts.get(id) ?? []);
+      if (!this.detached) transcripts.delete(held?.id ?? "");
     }
+    const transcript = transcripts.get(id)!;
+    transcript.push(...convert.chain(transcript, rest, id, cwd));
+    if (session && !this.detached) session.transcript = { id, model: model.id };
     try {
       // The text to resume with travels in the environment, where Claude Code
       // reads it as typed input. There it answers "/name isn't available"
@@ -358,7 +370,7 @@ class LiveQuery {
       const atToolResult =
         Array.isArray(tail) && tail[0]?.type === "tool_result";
       const resumeTurn = atToolResult && (prompt === undefined || fits);
-      const resume = !!transcripts.get(id)?.length;
+      const resume = transcript.length > 0;
       const { systemPrompt } = call;
       const stderr = (data: string) =>
         (this.stderr = (this.stderr + data).slice(-4000));
