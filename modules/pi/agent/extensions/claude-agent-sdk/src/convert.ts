@@ -102,7 +102,7 @@ function piContent<I>(
   });
 }
 
-const apiContent = (content: ai.UserMessage["content"]) =>
+export const apiContent = (content: ai.UserMessage["content"]) =>
   piContent<Image>(content, (data, media_type) => ({
     type: "image",
     source: { type: "base64", media_type, data },

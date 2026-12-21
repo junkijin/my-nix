@@ -332,8 +332,8 @@ class LiveQuery {
     await previous?.stop();
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
     const history = convert.piEntries(call.messages, model.id);
-    const last =
-      call.messages.at(-1)?.role === "user" ? history.pop() : undefined;
+    const asked = call.messages.at(-1);
+    const last = asked?.role === "user" ? history.pop() : undefined;
     const prompt = last?.message?.content;
     const session = sessions.get(options?.sessionId ?? "");
     const { cwd = process.cwd(), shell, transcript: held } = session ?? {};
@@ -362,7 +362,12 @@ class LiveQuery {
       // `--disable-slash-commands`; only a prompt sent as a message is exempt
       // (`verbatimPrompts`).
       const tail = history.at(-1)?.message?.content;
-      const typed = typeof prompt === "string" ? prompt : undefined;
+      // An empty prompt goes as a placeholder, but leaves nothing to resume
+      // with, so Claude Code says what it says by itself.
+      const blank =
+        asked?.role === "user" && !convert.apiContent(asked.content).length;
+      const typed =
+        typeof prompt === "string" ? (blank ? "" : prompt) : undefined;
       const fits =
         typed !== undefined &&
         typed.length < MAX_RESUME_PROMPT_CHARS &&
