@@ -1,5 +1,5 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
-import { truncateToWidth as fit, visibleWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, truncateToWidth as fit, visibleWidth } from "@earendil-works/pi-tui";
 import { basename } from "node:path";
 
 export default (pi: Pi.ExtensionAPI) =>
@@ -14,8 +14,14 @@ export default (pi: Pi.ExtensionAPI) =>
 
         const m = ctx.model;
         const model = m ? `${m.provider}/${m.id}` : "model not selected";
-        const right = fit(dim(`${model} (${pi.getThinkingLevel()})`), w, "");
-        const left = fit(dim(project), w - visibleWidth(right) - 1, dim("..."));
+        const label = `${model} (${pi.getThinkingLevel()})`;
+        // The project keeps its width; the model gives way, losing its start first.
+        const left = fit(dim(project), w, dim("..."));
+        const room = Math.max(0, w - visibleWidth(left) - 1);
+        const over = visibleWidth(label) - room;
+        const right = dim(
+          over > 0 ? fit("...", room, "") + sliceByColumn(label, over + 3, Math.max(0, room - 3)) : label,
+        );
         const main = fit(left, w - visibleWidth(right), "", true) + right;
 
         const status = [...data.getExtensionStatuses()]
