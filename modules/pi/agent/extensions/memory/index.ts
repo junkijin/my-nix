@@ -32,7 +32,7 @@ export default (pi: ExtensionAPI) => {
     description: "Turn on memory for this project, or delete it: /memory setup|reset",
     handler: async (args, ctx) => {
       const dir = memoryDir(ctx);
-      if (!dir) return ctx.ui.notify("Memory needs a saved session", "error");
+      if (!dir) return ctx.ui.notify("Memory needs a saved session", "warning");
       switch (args.trim()) {
         case "setup":
           mkdirSync(dir, { recursive: true });
@@ -41,7 +41,7 @@ export default (pi: ExtensionAPI) => {
           rmSync(dir, { recursive: true, force: true });
           return ctx.ui.notify(`Memory is off for this project, and its notes are deleted: ${dir}`, "info");
         default:
-          return ctx.ui.notify("Usage: /memory setup|reset", "warning");
+          return ctx.ui.notify("Usage: /memory setup|reset", "info");
       }
     },
   });
