@@ -28,7 +28,8 @@ export default (pi: Pi.ExtensionAPI) =>
           .sort(([a], [b]) => a.localeCompare(b))
           .flatMap(([, text]) => text.replace(/\s+/g, " ").trim() || [])
           .join(" · ");
-        return status ? [main, fit(dim(status), w, dim("..."))] : [main];
+        const indent = " ".repeat(Math.max(0, w - visibleWidth(status)));
+        return status ? [main, indent + fit(dim(status), w, dim("..."))] : [main];
       },
     })),
   );
