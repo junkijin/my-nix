@@ -15,7 +15,7 @@ export default function (pi: ExtensionAPI) {
     if (!command || helper) return;
     const disable = (reason: string) => {
       command = undefined;
-      ctx.ui.notify(`no-idle-sleep disabled: ${reason}`, "warning");
+      ctx.ui.notify(`wake-lock disabled: ${reason}`, "warning");
     };
     const child = spawn(command[0], command.slice(1), { stdio: "ignore" });
     child.on("error", (error) => disable(error.message));
