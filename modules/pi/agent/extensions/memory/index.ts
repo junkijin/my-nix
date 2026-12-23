@@ -1,0 +1,48 @@
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+const prompt = readFileSync(new URL("prompt.md", import.meta.url), "utf8").trim();
+
+// Pi keeps one session directory per project, and none with --no-session.
+function memoryDir({ sessionManager }: ExtensionContext) {
+  const sessionDir = sessionManager.getSessionDir();
+  return sessionDir ? join(sessionDir, "memory") : undefined;
+}
+
+function load(dir: string) {
+  const file = join(dir, "MEMORY.md");
+  const index = existsSync(file) && readFileSync(file, "utf8").trim();
+  // Functions, because "$" is special in a replacement string.
+  return prompt.replace("{dir}", () => dir).replace("{index}", () => index || "(empty)");
+}
+
+export default (pi: ExtensionAPI) => {
+  // Read once per session: a section that changes makes pi send a prompt patch.
+  let snapshot: string | undefined;
+
+  // Memory is on for a project when its directory exists.
+  pi.on("before_agent_start", (event, ctx) => {
+    const dir = memoryDir(ctx);
+    snapshot = dir && existsSync(dir) ? (snapshot ?? load(dir)) : undefined;
+    if (snapshot) event.systemPromptOptions.sections.memory = snapshot;
+  });
+
+  pi.registerCommand("memory", {
+    description: "Turn on memory for this project, or delete it: /memory setup|reset",
+    handler: async (args, ctx) => {
+      const dir = memoryDir(ctx);
+      if (!dir) return ctx.ui.notify("Memory needs a saved session", "error");
+      switch (args.trim()) {
+        case "setup":
+          mkdirSync(dir, { recursive: true });
+          return ctx.ui.notify(`Memory is on for this project: ${dir}`, "info");
+        case "reset":
+          rmSync(dir, { recursive: true, force: true });
+          return ctx.ui.notify(`Memory is off for this project, and its notes are deleted: ${dir}`, "info");
+        default:
+          return ctx.ui.notify("Usage: /memory setup|reset", "warning");
+      }
+    },
+  });
+};
