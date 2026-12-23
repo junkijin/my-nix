@@ -33,11 +33,17 @@ type Tool = ai.Tool<{ type: "object" }>;
 
 /** A pi session: where it runs, and the transcript its last call left. Only
  *  this process holds the transcript, so a restarted pi, or a session it
- *  forks, starts with one rewritten from pi's history. */
-const sessions = new Map<
-  string,
-  { cwd: string; transcript?: { id: string; model: string } }
->();
+ *  forks, starts with one rewritten from pi's history. What Claude Code told
+ *  the model by itself is kept in the pi session and put back there: without
+ *  it the request would differ and miss the prompt cache. */
+interface Session {
+  cwd: string;
+  transcript?: { id: string; model: string };
+  notes: () => convert.Notes[];
+  save: (notes: convert.Notes) => void;
+}
+const NOTES = `${PROVIDER}.notes`;
+const sessions = new Map<string, Session>();
 const transcripts = new Map<string, convert.Entry[]>();
 const queries = new Map<string, LiveQuery>();
 
@@ -324,11 +330,15 @@ class LiveQuery {
   ) {
     await previous?.stop();
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
-    const history = convert.piEntries(call.messages, model.id);
+    const session = sessions.get(options?.sessionId ?? "");
+    const saved = session?.notes() ?? [];
+    const notes = new Map(saved.map(({ after, notes }) => [after, notes]));
     const asked = call.messages.at(-1);
+    // Sent again, it gets new ones.
+    if (asked?.role === "user") notes.delete(`user:${asked.timestamp}`);
+    const history = convert.piEntries(call.messages, model.id, notes);
     const last = asked?.role === "user" ? history.pop() : undefined;
     const prompt = last?.message?.content;
-    const session = sessions.get(options?.sessionId ?? "");
     const { cwd = process.cwd(), transcript: held } = session ?? {};
 
     // The transcript held is extended where all of it matches; otherwise what
@@ -348,6 +358,19 @@ class LiveQuery {
     const transcript = transcripts.get(id)!;
     transcript.push(...convert.chain(transcript, rest, id, cwd));
     if (session && !this.detached) session.transcript = { id, model: model.id };
+    const sessionStore: cc.SessionStore = {
+      ...store,
+      append: async (key, entries) => {
+        await store.append(key, entries);
+        if (this.detached) return;
+        // Later calls of this query follow a tool's result, not the prompt.
+        const prompt = this.known === call.messages.length ? asked : undefined;
+        try {
+          for (const found of convert.notesIn(entries, prompt))
+            if (found.notes.length) session?.save(found);
+        } catch {} // The SDK would append the entries again.
+      },
+    };
     let configDir: string | undefined;
     try {
       // The text to resume with travels in the environment, where Claude Code
@@ -388,10 +411,10 @@ class LiveQuery {
         }),
         // A call of its own with no history has nothing to keep.
         ...(resume
-          ? { resume: id, sessionStore: store }
+          ? { resume: id, sessionStore }
           : this.detached
             ? { persistSession: false }
-            : { sessionId: id, sessionStore: store }),
+            : { sessionId: id, sessionStore }),
         sessionStoreFlush: "eager",
       };
       // The store needs a local transcript to mirror. To resume, the SDK keeps
@@ -458,8 +481,21 @@ function streamClaudeCode(
 
 export default function (api: pi.ExtensionAPI) {
   api.on("session_start", (_event, ctx) => {
-    const id = ctx.sessionManager.getSessionId();
-    sessions.set(id, { ...sessions.get(id), cwd: ctx.cwd });
+    const { sessionManager, cwd } = ctx;
+    const id = sessionManager.getSessionId();
+    sessions.set(id, {
+      ...sessions.get(id),
+      cwd,
+      notes: () =>
+        sessionManager
+          .getEntries()
+          .flatMap((entry) =>
+            entry.type === "custom" && entry.customType === NOTES
+              ? [entry.data as convert.Notes]
+              : [],
+          ),
+      save: (notes) => void api.appendEntry(NOTES, notes),
+    });
   });
 
   api.on("session_shutdown", async (_event, ctx) => {

@@ -21,6 +21,10 @@ export const SYNTHETIC_MODEL = "<synthetic>";
  *  tool result and we gave it nothing else to say. */
 const RESUME_NOTE = "Continue from where you left off.";
 
+/** The answer Claude Code invents for a message left without one, when the
+ *  next is sent. */
+const NO_REPLY = "No response requested.";
+
 /** Nothing reads it back. */
 const CC_VERSION = "2.1.321";
 
@@ -77,6 +81,32 @@ const isChainLink = (entry: Entry): entry is Entry & { uuid: string } =>
 /** Claude Code saves each image it is given and tells the model where. */
 const isImageNote = (b: { type: string; text?: unknown }) =>
   b.type === "text" && /^\[Image: source: [^\]]*\]$/.test(String(b.text));
+
+/** What Claude Code tells the model by itself around a user message:
+ *  attachments, such as the date, where it saved the images, and NO_REPLY. */
+const isNote = ({ type, isMeta, message }: Entry) => {
+  const said = message && textOf(message.content ?? "");
+  return (
+    type === "attachment" ||
+    (!!isMeta && said === "") ||
+    (message?.model === SYNTHETIC_MODEL && said === NO_REPLY)
+  );
+};
+
+/** Notes as the pi session keeps them, with the message they belong to. */
+export type Notes = { after: string; notes: Entry[] };
+
+/** The notes among new entries. In a tool's result, one follows each image. */
+export function* notesIn(entries: Entry[], asked?: ai.Message) {
+  if (asked?.role === "user")
+    yield { after: `user:${asked.timestamp}`, notes: entries.filter(isNote) };
+  for (const { message } of entries)
+    for (const b of Array.isArray(message?.content) ? message.content : [])
+      if (b.type === "tool_result" && Array.isArray(b.content)) {
+        const notes = b.content.filter(isImageNote) as Text[];
+        yield { after: `tool:${b.tool_use_id}`, notes };
+      }
+}
 
 /** Claude 5 models send the notes they write for the user between tool calls
  *  (progress updates) as signed thinking blocks, which summarized thinking
@@ -146,9 +176,14 @@ const user = (content: Content): Entry => ({
   message: { role: "user", content },
 });
 
-/** pi's history as Claude Code would record it, but not yet chained. Leaves
- *  out what pi-ai's own providers leave out when they replay history. */
-export function piEntries(messages: readonly ai.Message[], model: string) {
+/** pi's history as Claude Code would record it, with the notes it added, but
+ *  not yet chained. Leaves out what pi-ai's own providers leave out when they
+ *  replay history. */
+export function piEntries(
+  messages: readonly ai.Message[],
+  model: string,
+  notes: ReadonlyMap<string, Entry[]>,
+) {
   const entries: Entry[] = [];
   let unanswered: string[] = [];
   const answer = (id: string, isError: boolean, content: Result["content"]) => {
@@ -163,7 +198,10 @@ export function piEntries(messages: readonly ai.Message[], model: string) {
   for (const message of messages) {
     if (message.role === "toolResult") {
       const id = sanitizeId(message.toolCallId);
-      const blocks = apiContent(message.content);
+      const saved = [...(notes.get(`tool:${id}`) ?? [])] as Text[];
+      const blocks = apiContent(message.content).flatMap((b) =>
+        b.type === "image" ? [b, ...saved.splice(0, 1)] : [b],
+      );
       const empty = text(NO_OUTPUT[message.isError ? 1 : 0]!);
       if (unanswered.includes(id))
         answer(id, message.isError, blocks.length ? blocks : [empty]);
@@ -171,7 +209,12 @@ export function piEntries(messages: readonly ai.Message[], model: string) {
       answerAll();
       const blocks = apiContent(message.content);
       const images = blocks.some((b) => b.type === "image");
-      entries.push(user(images ? blocks : textOf(blocks) || "[empty]"));
+      const own = notes.get(`user:${message.timestamp}`) ?? [];
+      entries.push(
+        ...own.filter(({ type }) => type === "assistant"),
+        user(images ? blocks : textOf(blocks) || "[empty]"),
+        ...own.filter(({ type }) => type !== "assistant"),
+      );
     } else if (message.role === "assistant") {
       const failed = ["error", "aborted"].includes(message.stopReason);
       const content = failed ? [] : assistantBlocks(message, model);
@@ -210,11 +253,14 @@ interface Unit {
 
 function units(entries: readonly Entry[]): Unit[] {
   const units: Unit[] = [];
-  entries.forEach(({ type, message, isSidechain, isMeta }, end) => {
-    if (isSidechain || !message || message.model === SYNTHETIC_MODEL) return;
+  entries.forEach((entry, end) => {
+    const { type, message, isSidechain, isMeta } = entry;
+    const last = units.at(-1);
+    if (isSidechain || message?.model === SYNTHETIC_MODEL) return;
+    if (last && isNote(entry)) last.end = end;
+    if (!message || isNote(entry)) return;
     const content = message.content ?? [];
     const blocks = typeof content === "string" ? [text(content)] : content;
-    const last = units.at(-1);
     const step = last?.id === undefined ? undefined : last;
 
     if (type === "assistant") {
@@ -236,7 +282,7 @@ function units(entries: readonly Entry[]): Unit[] {
         step.end = end;
       }
       const rest = blocks.filter((b) => b.type !== "tool_result");
-      const noted = isMeta && [RESUME_NOTE, ""].includes(textOf(rest));
+      const noted = isMeta && textOf(rest) === RESUME_NOTE;
       if (rest.length && !noted)
         units.push({ blocks: rest, results: new Map(), end });
     }
@@ -313,13 +359,13 @@ export function chain(
   let clock = Math.max(Date.now(), ...stamps);
   let parentUuid = base.findLast(isChainLink)?.uuid ?? null;
   const [userType, entrypoint, version] = ["external", "sdk-ts", CC_VERSION];
-  return rest.map(({ type, message }) => {
+  return rest.map((entry) => {
     const [uuid, timestamp] = [randomUUID(), new Date(clock++).toISOString()];
-    const entry = { parentUuid, isSidechain: false, type, message, uuid };
+    const link = { parentUuid, isSidechain: false, uuid, timestamp };
     parentUuid = uuid;
     return {
       ...entry,
-      timestamp,
+      ...link,
       userType,
       entrypoint,
       cwd,
