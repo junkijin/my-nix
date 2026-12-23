@@ -38,7 +38,7 @@ in
 
   home.file = {
     # Each file is linked into the Nix store individually, so ~/.pi/agent stays
-    # a real, writable directory: pi keeps its sessions, auth and memories there.
+    # a real, writable directory: pi keeps its sessions and auth there.
     ".pi/agent" = {
       source = agent;
       recursive = true;
