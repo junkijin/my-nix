@@ -9,7 +9,7 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1",
   DISABLE_AUTO_COMPACT: "1",
   // With compaction off altogether, the context window is the one named in
-  // CLAUDE_CODE_MAX_CONTEXT_TOKENS, which is pi's.
+  // CLAUDE_CODE_MAX_CONTEXT_TOKENS, which is worked out from pi's.
   DISABLE_COMPACT: "1",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1",
@@ -41,6 +41,11 @@ const DEFAULT_EFFORT: Partial<Record<ai.ThinkingLevel, string>> = {
 /** pi-ai's own, which it does not export to extensions. */
 const DEFAULT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 16384 };
 const MIN_ANSWER_TOKENS = 1024;
+/** Claude Code refuses a request by itself ("Prompt is too long") once the
+ *  context comes within its output cap, counted up to the first of these, and
+ *  the second of the window it is told. Not documented (Claude Code 2.1.354). */
+const MAX_OUTPUT_RESERVE = 20_000;
+const BLOCKING_MARGIN = 3000;
 
 interface QuerySetup {
   systemPrompt: string;
@@ -105,12 +110,18 @@ export function queryOptions(
     ...(options?.toolChoice && { tool_choice: { type: options.toolChoice } }),
   };
 
+  // Added to the window, so that Claude Code refuses nothing short of pi's own
+  // and pi reaches its threshold for compaction first.
+  const heldBack =
+    Math.min(maxTokens > 0 ? maxTokens : Infinity, MAX_OUTPUT_RESERVE) +
+    BLOCKING_MARGIN;
+
   const env: Record<string, string | undefined> = { ...process.env };
   if (env.CLAUDECODE) for (const name of PARENT_SESSION_VARS) delete env[name];
   Object.assign(env, options?.env, CHILD_ENV, {
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: maxTokens > 0 ? String(maxTokens) : "",
     CLAUDE_CODE_MAX_CONTEXT_TOKENS:
-      model.contextWindow > 0 ? String(model.contextWindow) : "",
+      model.contextWindow > 0 ? String(model.contextWindow + heldBack) : "",
     // pi retries a failed call itself, where the user sees it. Claude Code
     // would make up to ten attempts over several minutes and say nothing.
     CLAUDE_CODE_MAX_RETRIES: String(options?.maxRetries ?? 0),
