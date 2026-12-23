@@ -10,7 +10,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createHash, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { models, queryOptions, temporaryConfig } from "./cc.ts";
+import { compatOf, models, queryOptions, temporaryConfig } from "./cc.ts";
 import * as convert from "./convert.ts";
 
 const { PROVIDER } = convert;
@@ -30,6 +30,7 @@ const STALLED = "Claude Code's stream was interrupted and sent again";
 
 type StreamEvent = cc.SDKPartialAssistantMessage["event"];
 type Tool = ai.Tool<{ type: "object" }>;
+type Call = { systemPrompt: string; tools: Tool[]; messages: ai.Message[] };
 
 /** A pi session: where it runs, and the transcript its last call left. Only
  *  this process holds the transcript, so a restarted pi, or a session it
@@ -204,20 +205,21 @@ class LiveQuery {
     await this.inputGate.promise;
   }
 
-  begin(turn: Turn, messages: readonly ai.Message[], signal?: AbortSignal) {
+  begin(turn: Turn, call: Call, signal?: AbortSignal) {
     this.turn = turn;
-    this.known = messages.length;
-    this.knownDigest = digest(messages);
+    this.known = call.messages.length;
+    this.knownDigest = digest(call);
     this.waitingOn = [];
     const abort = () => this.turn === turn && this.fail("Operation aborted");
     if (signal?.aborted) abort();
     else signal?.addEventListener("abort", abort, { once: true });
   }
 
-  /** Whether the messages are those of the last call, its answer and the
-   *  results of the tool calls this query waits on; if so, they go to it. */
-  continue(turn: Turn, messages: readonly ai.Message[], signal?: AbortSignal) {
-    const [answer, ...results] = messages.slice(this.known);
+  /** Whether the call is the last one, its answer and the results of the tool
+   *  calls this query waits on; if so, they go to it. */
+  continue(turn: Turn, call: Call, signal?: AbortSignal) {
+    const [answer, ...results] = call.messages.slice(this.known);
+    const messages = call.messages.slice(0, this.known);
     const ids = new Set(
       results.map((m) => m.role === "toolResult" && m.toolCallId),
     );
@@ -229,10 +231,10 @@ class LiveQuery {
       results.length === ids.size &&
       ids.size === this.waitingOn.length &&
       this.waitingOn.every((id) => ids.has(id)) &&
-      digest(messages.slice(0, this.known)) === this.knownDigest;
+      digest({ ...call, messages }) === this.knownDigest;
     if (!accepted) return false;
 
-    this.begin(turn, messages, signal);
+    this.begin(turn, call, signal);
     for (const message of results)
       if (message.role === "toolResult")
         this.resultFor(message.toolCallId).resolve(convert.mcpResult(message));
@@ -325,7 +327,7 @@ class LiveQuery {
   async start(
     previous: LiveQuery | undefined,
     model: ai.Model<ai.Api>,
-    call: { systemPrompt: string; tools: Tool[]; messages: ai.Message[] },
+    call: Call,
     options: ai.SimpleStreamOptions | undefined,
   ) {
     await previous?.stop();
@@ -366,8 +368,15 @@ class LiveQuery {
         // Later calls of this query follow a tool's result, not the prompt.
         const prompt = this.known === call.messages.length ? asked : undefined;
         try {
-          for (const found of convert.notesIn(entries, prompt))
-            if (found.notes.length) session?.save(found);
+          for (const { after, notes: added } of convert.notesIn(
+            entries,
+            prompt,
+          )) {
+            if (!added.length) continue;
+            // They may come in parts; the last record of a message counts.
+            notes.set(after, [...(notes.get(after) ?? []), ...added]);
+            session?.save({ after, notes: notes.get(after)! });
+          }
         } catch {} // The SDK would append the entries again.
       },
     };
@@ -378,7 +387,7 @@ class LiveQuery {
       // itself for each command name it knows, even with
       // `--disable-slash-commands`; only a prompt sent as a message is exempt
       // (`verbatimPrompts`).
-      const tail = history.at(-1)?.message?.content;
+      const tail = history.findLast(({ message }) => message)?.message?.content;
       // An empty prompt goes as a placeholder, but leaves nothing to resume
       // with, so Claude Code says what it says by itself.
       const blank =
@@ -450,10 +459,16 @@ function streamClaudeCode(
 ): ai.AssistantMessageEventStream {
   const out = ai.createAssistantMessageEventStream();
   const { messages } = ai.normalizeContext(context);
+  const inPlace = compatOf(model)?.supportsMidConvoSystemMessages;
+  const end = convert.leading(messages, inPlace);
+  const lead = messages.slice(0, end);
   const call = {
-    systemPrompt: ai.getCurrentSystemPrompt(messages),
-    tools: servable(ai.getCurrentTools(messages)),
-    messages: messages.filter((message) => message.role !== "system"),
+    systemPrompt: ai.getCurrentSystemPrompt(lead),
+    tools: servable(ai.getCurrentTools(lead)),
+    messages: [
+      ...lead.filter((message) => message.role !== "system"),
+      ...messages.slice(end),
+    ],
   };
   // A call that must leave the session as it was gets a query of its own.
   const session =
@@ -464,12 +479,12 @@ function streamClaudeCode(
   const turn = new Turn(out, model, options);
 
   const waiting = queries.get(key);
-  if (waiting?.continue(turn, call.messages, options?.signal)) return out;
+  if (waiting?.continue(turn, call, options?.signal)) return out;
 
   const offeredTools = new Set(call.tools.map((tool) => tool.name));
   const live = new LiveQuery(session === undefined, offeredTools);
   queries.set(key, live);
-  live.begin(turn, call.messages, options?.signal);
+  live.begin(turn, call, options?.signal);
   live.settled = live
     .start(waiting, model, call, options)
     .catch((error) =>

@@ -8,7 +8,7 @@
 // API message, and they chain to each other and to the attachments between
 // them by `parentUuid`. Claude Code resumes from the entry stamped latest.
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
-import type * as ai from "@earendil-works/pi-ai";
+import * as ai from "@earendil-works/pi-ai/compat";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -49,6 +49,7 @@ type Text = { type: "text"; text: string };
 export type Entry = cc.SessionStoreEntry & {
   isSidechain?: boolean;
   isMeta?: boolean;
+  attachment?: { type: string; [key: string]: unknown };
   message?: {
     id?: string;
     model?: string;
@@ -82,8 +83,52 @@ const isChainLink = (entry: Entry): entry is Entry & { uuid: string } =>
 const isImageNote = (b: { type: string; text?: unknown }) =>
   b.type === "text" && /^\[Image: source: [^\]]*\]$/.test(String(b.text));
 
+/** A change to the system prompt or the tools. Claude Code sends the text of an
+ *  attachment it does not know as a system message, in the place it has. */
+const UPDATE = `${PROVIDER}.update`;
+const isUpdate = ({ attachment }: Entry) => attachment?.type === UPDATE;
+
+function update(message: ai.SystemMessage): Entry {
+  const { toolsAdded = [], toolsRemoved = [] } = message;
+  const replaced = new Set(toolsAdded.map(({ name }) => name));
+  const content = [
+    ai.renderSystemMessageUpdate(message),
+    ...toolsRemoved
+      .filter(({ name }) => !replaced.has(name))
+      .map(({ name }) => `Removed tool "${name}".`),
+    ...toolsAdded.map((t) => `Updated tool "${t.name}":\n\n${t.description}`),
+  ];
+  const text = content.filter(Boolean).join("\n\n");
+  return {
+    type: "attachment",
+    attachment: { type: UPDATE, text },
+    rendered: [{ content: text }],
+    renderedRole: "system",
+  };
+}
+
+/** How many messages the leading prompt and tool list stand for. As in pi-ai's
+ *  own provider, later changes to them go where they were made, which keeps
+ *  the prompt cache, if the model takes that. Claude Code can only list a new
+ *  tool, or a new schema, up front. */
+export function leading(messages: readonly ai.Message[], inPlace = false) {
+  let end = 0;
+  messages.forEach((message, i) => {
+    if (message.role !== "system") return;
+    const listed = ai
+      .getCurrentTools(messages.slice(0, end))
+      .map((tool) => JSON.stringify([tool.name, tool.parameters]));
+    const isListed = ({ name, parameters }: ai.Tool) =>
+      listed.includes(JSON.stringify([name, parameters]));
+    if (!end || !inPlace || !(message.toolsAdded ?? []).every(isListed))
+      end = i + 1;
+  });
+  return end;
+}
+
 /** What Claude Code tells the model by itself around a user message:
- *  attachments, such as the date, where it saved the images, and NO_REPLY. */
+ *  attachments, such as the user's email address, where it saved the images,
+ *  and NO_REPLY. */
 const isNote = ({ type, isMeta, message }: Entry) => {
   const said = message && textOf(message.content ?? "");
   return (
@@ -195,8 +240,9 @@ export function piEntries(
   const answerAll = () =>
     unanswered.forEach((id) => answer(id, true, [text(NO_RESULT)]));
 
-  for (const message of messages) {
-    if (message.role === "toolResult") {
+  for (const [i, message] of messages.entries()) {
+    if (message.role === "system") entries.push(update(message));
+    else if (message.role === "toolResult") {
       const id = sanitizeId(message.toolCallId);
       const saved = [...(notes.get(`tool:${id}`) ?? [])] as Text[];
       const blocks = apiContent(message.content).flatMap((b) =>
@@ -209,7 +255,9 @@ export function piEntries(
       answerAll();
       const blocks = apiContent(message.content);
       const images = blocks.some((b) => b.type === "image");
-      const own = notes.get(`user:${message.timestamp}`) ?? [];
+      // Of messages sent together, the last is the one the notes came with.
+      const together = messages[i + 1]?.timestamp === message.timestamp;
+      const own = (!together && notes.get(`user:${message.timestamp}`)) || [];
       entries.push(
         ...own.filter(({ type }) => type === "assistant"),
         user(images ? blocks : textOf(blocks) || "[empty]"),
@@ -257,6 +305,11 @@ function units(entries: readonly Entry[]): Unit[] {
     const { type, message, isSidechain, isMeta } = entry;
     const last = units.at(-1);
     if (isSidechain || message?.model === SYNTHETIC_MODEL) return;
+    if (isUpdate(entry)) {
+      const blocks = [text(String(entry.attachment?.text))];
+      units.push({ blocks, results: new Map(), end });
+      return;
+    }
     if (last && isNote(entry)) last.end = end;
     if (!message || isNote(entry)) return;
     const content = message.content ?? [];
@@ -334,9 +387,9 @@ export function reconcile(recorded: Entry[], history: Entry[]) {
   let matched = 0;
   while (matches(matched)) matched++;
   let kept = (theirs[matched - 1]?.end ?? -1) + 1;
-  const isMessage = (entry?: Entry) =>
-    entry?.type === "user" || entry?.type === "assistant";
-  while (matched && kept < recorded.length && !isMessage(recorded[kept]))
+  const isMessage = (entry: Entry) =>
+    ["user", "assistant"].includes(entry.type) || isUpdate(entry);
+  while (matched && kept < recorded.length && !isMessage(recorded[kept]!))
     kept++;
 
   const cut = recorded.slice(0, kept).findLast(isChainLink);

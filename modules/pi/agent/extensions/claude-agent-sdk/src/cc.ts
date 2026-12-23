@@ -25,6 +25,7 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0", // not documented
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
   CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1", // not documented
+  CLAUDE_CODE_DISABLE_CURRENT_DATE: "1", // not documented
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
@@ -59,7 +60,7 @@ interface QuerySetup {
   resume?: string;
 }
 
-const compatOf = (model: ai.Model<ai.Api>) =>
+export const compatOf = (model: ai.Model<ai.Api>) =>
   getModels("anthropic").find(({ id }) => id === model.id)?.compat;
 
 /** `resume` is the text a resumed turn starts with, if it is resumed. */
