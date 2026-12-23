@@ -3,6 +3,8 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const prompt = readFileSync(new URL("prompt.md", import.meta.url), "utf8").trim();
+// The shortest wording that passed evals on every enabled model. Small edits broke it, so test any change.
+const prunePrompt = readFileSync(new URL("prune.md", import.meta.url), "utf8").trim();
 
 // Pi keeps one session directory per project, and none with --no-session.
 function memoryDir({ sessionManager }: ExtensionContext) {
@@ -29,7 +31,7 @@ export default (pi: ExtensionAPI) => {
   });
 
   pi.registerCommand("memory", {
-    description: "Turn on memory for this project, or delete it: /memory setup|reset",
+    description: "Turn on memory for this project, prune it, or delete it: /memory setup|prune|reset",
     handler: async (args, ctx) => {
       const dir = memoryDir(ctx);
       if (!dir) return ctx.ui.notify("Memory needs a saved session", "warning");
@@ -37,11 +39,16 @@ export default (pi: ExtensionAPI) => {
         case "setup":
           mkdirSync(dir, { recursive: true });
           return ctx.ui.notify(`Memory is on for this project: ${dir}`, "info");
+        case "prune":
+          if (!existsSync(dir)) return ctx.ui.notify("Memory is off for this project", "warning");
+          // A new session judges the notes without this conversation, and has them in its system prompt.
+          await ctx.newSession({ withSession: (ctx) => ctx.sendUserMessage(prunePrompt) });
+          return;
         case "reset":
           rmSync(dir, { recursive: true, force: true });
           return ctx.ui.notify(`Memory is off for this project, and its notes are deleted: ${dir}`, "info");
         default:
-          return ctx.ui.notify("Usage: /memory setup|reset", "info");
+          return ctx.ui.notify("Usage: /memory setup|prune|reset", "info");
       }
     },
   });
