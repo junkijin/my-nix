@@ -2,6 +2,10 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type * as ai from "@earendil-works/pi-ai";
 import { getModels } from "@earendil-works/pi-ai/compat";
+import { existsSync } from "node:fs";
+import { copyFile, mkdtemp } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 
 const CHILD_ENV: Record<string, string> = {
   ENABLE_CLAUDEAI_MCP_SERVERS: "0",
@@ -177,6 +181,24 @@ export function queryOptions(
     stderr,
     ...(effort && { effort }),
     ...(thinking && { thinking }),
+  };
+}
+
+/** A config directory for one query, to be deleted after it, such as the SDK
+ *  makes for a query that resumes from a session store. The global config is
+ *  copied because it holds the device ID that requests carry. The login stays
+ *  where it is: Claude Code would otherwise look for one of this directory. */
+export async function temporaryConfig(env: cc.Options["env"] = {}) {
+  const { CLAUDE_CONFIG_DIR: own, CLAUDE_SECURESTORAGE_CONFIG_DIR: login } =
+    env;
+  const dir = await mkdtemp(join(tmpdir(), "pi-claude-"));
+  const globalConfig = join(own ?? homedir(), ".claude.json");
+  if (existsSync(globalConfig))
+    await copyFile(globalConfig, join(dir, ".claude.json"));
+  return {
+    ...env,
+    CLAUDE_CONFIG_DIR: dir,
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: login ?? own ?? "",
   };
 }
 

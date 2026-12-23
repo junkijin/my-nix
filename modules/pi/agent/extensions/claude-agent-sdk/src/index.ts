@@ -8,8 +8,9 @@ import * as ai from "@earendil-works/pi-ai/compat";
 import * as pi from "@earendil-works/pi-coding-agent";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createHash, randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { models, queryOptions } from "./cc.ts";
+import { models, queryOptions, temporaryConfig } from "./cc.ts";
 import * as convert from "./convert.ts";
 
 const { PROVIDER } = convert;
@@ -355,6 +356,7 @@ class LiveQuery {
     const transcript = transcripts.get(id)!;
     transcript.push(...convert.chain(transcript, rest, id, cwd));
     if (session && !this.detached) session.transcript = { id, model: model.id };
+    let configDir: string | undefined;
     try {
       // The text to resume with travels in the environment, where Claude Code
       // reads it as typed input. There it answers "/name isn't available"
@@ -401,6 +403,12 @@ class LiveQuery {
             : { sessionId: id, sessionStore: store }),
         sessionStoreFlush: "eager",
       };
+      // The store needs a local transcript to mirror. To resume, the SDK keeps
+      // that in a directory of its own, which it deletes.
+      if (!resume && !this.detached) {
+        sdkOptions.env = await temporaryConfig(sdkOptions.env);
+        configDir = sdkOptions.env.CLAUDE_CONFIG_DIR;
+      }
       if (this.dead) return;
 
       // Not spawned by hand: the system prompt reaches the process only after
@@ -415,6 +423,8 @@ class LiveQuery {
       await this.consume(query).finally(() => query.close());
     } finally {
       if (this.detached) transcripts.delete(id);
+      if (configDir)
+        await rm(configDir, { recursive: true, force: true, maxRetries: 5 });
     }
   }
 }
