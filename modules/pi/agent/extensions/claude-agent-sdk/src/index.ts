@@ -36,7 +36,7 @@ type Tool = ai.Tool<{ type: "object" }>;
  *  forks, starts with one rewritten from pi's history. */
 const sessions = new Map<
   string,
-  { cwd: string; shell?: string; transcript?: { id: string; model: string } }
+  { cwd: string; transcript?: { id: string; model: string } }
 >();
 const transcripts = new Map<string, convert.Entry[]>();
 const queries = new Map<string, LiveQuery>();
@@ -56,14 +56,6 @@ const anthropic = ai.anthropicMessagesApi();
 const encoder = new TextEncoder();
 const digest = (value: unknown) =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex");
-
-function bashToolShell(ctx: pi.ExtensionContext): string | undefined {
-  try {
-    const trusted = { projectTrusted: ctx.isProjectTrusted() };
-    const settings = pi.SettingsManager.create(ctx.cwd, undefined, trusted);
-    return pi.getShellConfig(settings.getShellPath()).shell;
-  } catch {}
-}
 
 /** Claude Code drops a tool whose schema is not a plain object and then
  *  answers calls to it itself. The tools come from other extensions too. */
@@ -337,7 +329,7 @@ class LiveQuery {
     const last = asked?.role === "user" ? history.pop() : undefined;
     const prompt = last?.message?.content;
     const session = sessions.get(options?.sessionId ?? "");
-    const { cwd = process.cwd(), shell, transcript: held } = session ?? {};
+    const { cwd = process.cwd(), transcript: held } = session ?? {};
 
     // The transcript held is extended where all of it matches; otherwise what
     // matches is copied. A call of its own copies it whatever the match, to
@@ -385,7 +377,6 @@ class LiveQuery {
         ...queryOptions(model, options, {
           systemPrompt,
           cwd,
-          shell,
           stderr,
           resume: resumeTurn ? (typed ?? "") : undefined,
         }),
@@ -468,8 +459,7 @@ function streamClaudeCode(
 export default function (api: pi.ExtensionAPI) {
   api.on("session_start", (_event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
-    const shell = bashToolShell(ctx);
-    sessions.set(id, { ...sessions.get(id), cwd: ctx.cwd, shell });
+    sessions.set(id, { ...sessions.get(id), cwd: ctx.cwd });
   });
 
   api.on("session_shutdown", async (_event, ctx) => {

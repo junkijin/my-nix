@@ -24,6 +24,7 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0", // not documented
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+  CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1", // not documented
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
@@ -54,7 +55,6 @@ const BLOCKING_MARGIN = 3000;
 interface QuerySetup {
   systemPrompt: string;
   cwd: string;
-  shell?: string;
   stderr: (data: string) => void;
   resume?: string;
 }
@@ -66,7 +66,7 @@ const compatOf = (model: ai.Model<ai.Api>) =>
 export function queryOptions(
   model: ai.Model<ai.Api>,
   options: ai.SimpleStreamOptions | undefined,
-  { systemPrompt, cwd, shell, stderr, resume }: QuerySetup,
+  { systemPrompt, cwd, stderr, resume }: QuerySetup,
 ): cc.Options {
   // As pi-ai works them out for Anthropic's API. Left alone, Claude Code picks
   // a cap of its own and gives a model that thinks to a budget its largest
@@ -134,9 +134,6 @@ export function queryOptions(
     CLAUDE_CODE_EXTRA_BODY: Object.keys(body).length
       ? JSON.stringify(body)
       : "",
-    // Claude Code names this shell in the environment it adds to the first
-    // message. It takes only a bash or zsh path, and detects its own otherwise.
-    CLAUDE_CODE_SHELL: /bash|zsh/.test(shell ?? "") ? shell : "",
     // Without these, Claude Code answers a prompt sent after a tool result by
     // first inventing an assistant reply to put between them.
     CLAUDE_CODE_RESUME_INTERRUPTED_TURN: resume === undefined ? "" : "1",
