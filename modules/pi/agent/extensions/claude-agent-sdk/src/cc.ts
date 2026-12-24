@@ -18,9 +18,11 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1",
   CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP: "1",
+  CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: "1",
   CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
   CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1", // not documented
   CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+  CLAUDE_CODE_DISABLE_ULTRATHINK: "1",
   CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0", // not documented
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
@@ -30,6 +32,21 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
   MAX_MCP_OUTPUT_TOKENS: "200000",
+  // Features pi has no use for. Most of them do nothing without Claude Code's
+  // own tools; this keeps it so.
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+  CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+  CLAUDE_CODE_DISABLE_CRON: "1",
+  CLAUDE_CODE_DISABLE_FAST_MODE: "1",
+  CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: "1",
+  CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
+  CLAUDE_CODE_DISABLE_POLICY_SKILLS: "1",
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+  CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+  ENABLE_TOOL_SEARCH: "false",
 };
 
 /** Left by a Claude Code that pi runs inside. */
@@ -162,6 +179,7 @@ export function queryOptions(
     settings: {
       includeGitInstructions: false,
       disableAllHooks: true,
+      disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
       outputStyle: "default",
       enabledPlugins: Object.fromEntries(
