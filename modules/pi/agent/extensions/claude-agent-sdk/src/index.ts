@@ -1,25 +1,29 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import * as ai from "@earendil-works/pi-ai/compat";
-import * as pi from "@earendil-works/pi-coding-agent";
+import type * as pi from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { models, queryOptions, temporaryConfig } from "./cc.ts";
+import {
+  models,
+  piAiRequest,
+  queryOptions,
+  temporaryConfig,
+  type ApiRequest,
+} from "./cc.ts";
 import * as convert from "./convert.ts";
 import * as record from "./record.ts";
 
 const PROVIDER = "claude-agent-sdk";
-const BASH_TIMEOUT_S = 120;
 const INTERRUPT_TIMEOUT_MS = 2000;
 const FORCE_CLOSE_AFTER_MS = 5000;
 /** Worded so that pi retries the call. */
 const STALLED = "Claude Code's stream was interrupted and sent again";
 
 type StreamEvent = cc.SDKPartialAssistantMessage["event"];
-type Tool = ai.Tool<{ type: "object" }>;
 type Call = {
   systemPrompt: string;
-  tools: Tool[];
+  tools: ai.Tool[];
   messages: convert.Message[];
   digests: string[];
 };
@@ -35,19 +39,10 @@ const queries = new Map<string, Query>();
 const anthropic = ai.anthropicMessagesApi();
 const encoder = new TextEncoder();
 
-/** Claude Code drops a tool whose schema is not a plain object and then
- *  answers calls to it itself. */
-const servable = (tools: readonly ai.Tool[]) =>
-  tools.filter((tool): tool is Tool => {
-    const schema: { type?: unknown } = tool.parameters ?? {};
-    const union = ["anyOf", "oneOf", "allOf"].some((key) => key in schema);
-    return schema.type === "object" && !union;
-  });
-
 /** The SDK's own tool helper wants Zod, and the round trip through it flattens
  *  nested schemas. */
 async function toolServer(
-  tools: readonly Tool[],
+  tools: NonNullable<ApiRequest["tools"]>,
 ): Promise<Record<string, cc.McpSdkServerConfigWithInstance>> {
   const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
   const { CallToolRequestSchema, ListToolsRequestSchema } =
@@ -57,10 +52,10 @@ async function toolServer(
     { capabilities: { tools: {} } },
   );
   instance.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tools.map(({ name, description, parameters }) => ({
+    tools: tools.map(({ name, description, input_schema }) => ({
       name,
       description,
-      inputSchema: parameters,
+      inputSchema: input_schema,
     })),
   }));
   // With a result, Claude Code would call the API again before it is stopped.
@@ -270,12 +265,13 @@ class Query {
     let configDir: string | undefined;
     try {
       const { systemPrompt } = call;
+      const request = await piAiRequest(model, call, options);
       const stderr = (data: string) =>
         (this.stderr = (this.stderr + data).slice(-4000));
       const sdkOptions: cc.Options = {
-        ...queryOptions(model, options, { systemPrompt, cwd, stderr }),
-        ...(call.tools.length && {
-          mcpServers: await toolServer(call.tools),
+        ...queryOptions(model, options, request, { systemPrompt, cwd, stderr }),
+        ...(request.tools?.length && {
+          mcpServers: await toolServer(request.tools),
         }),
         ...(recorded
           ? { resume: id, resumeSessionAt: recorded.uuid, sessionStore }
@@ -303,8 +299,8 @@ class Query {
   }
 }
 
-/** `onPayload`, `onResponse` and `headers` are left out: the request is Claude
- *  Code's to build and send. */
+/** `onPayload`, `onResponse`, `headers`, `temperature` and `toolChoice` are left
+ *  out: the request is Claude Code's to build and send. */
 function streamClaudeCode(
   model: ai.Model<ai.Api>,
   context: ai.Context,
@@ -315,7 +311,7 @@ function streamClaudeCode(
   const messages = convert.replayed(all);
   const call = {
     systemPrompt: ai.getCurrentSystemPrompt(all),
-    tools: servable(ai.getCurrentTools(all)),
+    tools: ai.getCurrentTools(all),
     messages,
     digests: record.digests(messages),
   };
@@ -353,15 +349,6 @@ export default function (api: pi.ExtensionAPI) {
     const id = ctx.sessionManager.getSessionId();
     await queries.get(id)?.stop();
     sessions.delete(id);
-  });
-
-  // Claude expects a shell command to time out.
-  api.on("tool_call", (event, ctx) => {
-    if (
-      ctx.model?.provider === PROVIDER &&
-      pi.isToolCallEventType("bash", event)
-    )
-      event.input.timeout ??= BASH_TIMEOUT_S;
   });
 
   api.registerProvider(PROVIDER, {

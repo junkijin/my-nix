@@ -9,15 +9,15 @@ pi-claude-agent-sdk lets pi use Claude models through Claude Code and a Claude s
 ## The model hears only from pi, and a request is the one pi asked for
 
 - Turn off whatever Claude Code would add or decide on its own, as far as it can be turned off.
-- Request settings follow the rules pi-ai uses for Anthropic's API.
+- Request settings and tool definitions follow the rules pi-ai uses for Anthropic's API, as far as Claude Code has an option for them.
 - What is recorded and what pi shows always agree.
 
 ## Only the Agent SDK's normal paths
 
-- Do not patch the SDK. Do not kill processes. Do not intercept or alter API requests.
+- Do not patch the SDK. Do not kill processes from outside, such as with a signal; ending a query with the SDK's own methods is fine. Do not intercept or alter API requests.
 - Stay inside this line even if it means losing a feature: crossing it risks the Terms of Service.
 - Use the documented way when there is one. Choose it even if some behavior changes, as long as the requests to the model stay the same.
-- What Claude Code records is its own. Save the SDK's entries as they come and give them back as they were; never read or write what is in them.
+- What Claude Code records is its own. Save the SDK's entries as they come and give them back as they were. Reading them is fine; never rebuild, change or make up one.
 - What Claude Code did not record goes to the model as text. This is the one case where a request may differ from the one pi asked for.
 - Keep custom code to a minimum. Leave to the SDK what the SDK can do.
 

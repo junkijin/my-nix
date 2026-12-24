@@ -1,6 +1,10 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type * as ai from "@earendil-works/pi-ai";
-import { getModels } from "@earendil-works/pi-ai/compat";
+import {
+  anthropicMessagesApi,
+  getModels,
+  normalizeContext,
+} from "@earendil-works/pi-ai/compat";
 import { existsSync } from "node:fs";
 import { copyFile, mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -48,24 +52,21 @@ const CHILD_ENV: Record<string, string> = {
   ENABLE_TOOL_SEARCH: "false",
 };
 
-const PARENT_SESSION_VARS = `CLAUDECODE CLAUDE_CODE_CHILD_SESSION
-  CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDE_EFFORT
-  TRACEPARENT CLAUDE_CODE_INVOKED_SKILLS CLAUDE_ENV_FILE CLAUDE_CODE_ENTRYPOINT
-  CLAUDE_AGENT_SDK_VERSION CLAUDE_CODE_EXECPATH CLAUDE_CODE_SSE_PORT
-  CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN`.split(/\s+/);
+/** Set where pi was started, these could change the request or have something
+ *  other than the subscription pay for it. */
+const CLAUDE_CODE_VARS =
+  /^(ANTHROPIC_|CLAUDE|(DISABLE|ENABLE|FORCE)_PROMPT_CACHING|DISABLE_INTERLEAVED_THINKING$|MAX_THINKING_TOKENS$|TRACEPARENT$)/;
+const LOGIN_AND_NETWORK_VARS = new Set([
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_CERT_STORE",
+  "CLAUDE_CODE_CLIENT_CERT",
+  "CLAUDE_CODE_CLIENT_KEY",
+  "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+  "CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
+]);
 
-const EFFORTS: cc.EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
-const DEFAULT_EFFORT: Partial<Record<ai.ThinkingLevel, string>> = {
-  minimal: "low",
-  xhigh: "max",
-};
-const PI_AI_DEFAULT_BUDGETS = {
-  minimal: 1024,
-  low: 2048,
-  medium: 8192,
-  high: 16384,
-};
-const MIN_ANSWER_TOKENS = 1024;
 /** Claude Code refuses a request by itself ("Prompt is too long") once the
  *  context comes within its output cap, counted up to the first of these, and
  *  the second of the window it is told. Not documented (Claude Code 2.1.354). */
@@ -78,70 +79,102 @@ interface QuerySetup {
   stderr: (data: string) => void;
 }
 
-const compatOf = (model: ai.Model<ai.Api>) =>
-  getModels("anthropic").find(({ id }) => id === model.id)?.compat;
+type Effort = { output_config?: { effort?: string } };
+
+/** The part of an Anthropic API request that Claude Code can be told. */
+export interface ApiRequest extends Effort {
+  max_tokens: number;
+  messages: Effort[];
+  thinking?:
+    | { type: "adaptive"; display: "summarized" }
+    | { type: "enabled"; budget_tokens: number; display: "summarized" }
+    | { type: "disabled" };
+  tools?: {
+    name: string;
+    description: string;
+    input_schema: { type: "object" };
+  }[];
+}
+
+const anthropic = anthropicMessagesApi();
+
+/** The request pi-ai itself would send for this call. It is built, not sent. */
+export async function piAiRequest(
+  model: ai.Model<ai.Api>,
+  context: Required<Pick<ai.Context, "systemPrompt" | "tools" | "messages">>,
+  options: ai.SimpleStreamOptions | undefined,
+): Promise<ApiRequest> {
+  const { id, contextWindow, maxTokens } = model;
+  const known = getModels("anthropic").find((known) => known.id === id);
+  if (!known) throw new Error(`Unknown model: ${id}`);
+  // Claude Code cannot be told of tool changes in place or of strict tools.
+  const compat = { ...known.compat, supportsMidConvoToolChanges: false };
+  const tools = context.tools.map(({ name, description, parameters }) => ({
+    name,
+    description,
+    parameters,
+  }));
+  let request: ApiRequest | undefined;
+  const { errorMessage } = await anthropic
+    .streamSimple(
+      { ...known, contextWindow, maxTokens, compat },
+      normalizeContext({ ...context, tools }),
+      {
+        ...options,
+        apiKey: "not-used",
+        telemetry: undefined,
+        onPayload: (payload) => {
+          request = payload as ApiRequest;
+          throw new Error("Not to be sent");
+        },
+      },
+    )
+    .result();
+  if (!request) throw new Error(errorMessage);
+  return request;
+}
 
 export function queryOptions(
   model: ai.Model<ai.Api>,
   options: ai.SimpleStreamOptions | undefined,
+  request: ApiRequest,
   { systemPrompt, cwd, stderr }: QuerySetup,
 ): cc.Options {
-  const compat = compatOf(model);
-  const level = options?.reasoning;
-  const mapped = level && model.thinkingLevelMap?.[level];
-  const wanted =
-    level && mapped === undefined ? (DEFAULT_EFFORT[level] ?? level) : mapped;
-  const effort = EFFORTS.find((effort) => effort === wanted);
-  const cap =
-    options?.maxTokens && Math.min(options.maxTokens, model.maxTokens);
-  let maxTokens = cap ?? model.maxTokens;
-  // Without `display`, thinking arrives empty.
-  let thinking: cc.ThinkingConfig | undefined;
-  if (level && model.reasoning && compat && !compat.forceAdaptiveThinking) {
-    const budgets = { ...PI_AI_DEFAULT_BUDGETS, ...options?.thinkingBudgets };
-    const asked =
-      budgets[level === "xhigh" || level === "max" ? "high" : level];
-    maxTokens = Math.min((cap ?? Infinity) + asked, model.maxTokens);
-    const room = Math.max(0, maxTokens - MIN_ANSWER_TOKENS);
-    const budgetTokens = Math.min(asked, room);
-    thinking = { type: "enabled", budgetTokens, display: "summarized" };
-  } else if (effort) thinking = { type: "adaptive", display: "summarized" };
-  else if (!level && model.reasoning && model.thinkingLevelMap?.off !== null)
-    thinking = { type: "disabled" };
+  const { max_tokens: maxTokens } = request;
+  // For some models pi-ai sets the effort in the last message.
+  const { effort } =
+    request.messages.at(-1)?.output_config ?? request.output_config ?? {};
+  const thinking: cc.ThinkingConfig | undefined =
+    request.thinking?.type === "enabled"
+      ? {
+          type: "enabled",
+          budgetTokens: request.thinking.budget_tokens,
+          display: request.thinking.display,
+        }
+      : request.thinking?.type === "adaptive"
+        ? { type: "adaptive", display: request.thinking.display }
+        : request.thinking;
 
   const longCache =
     (options?.env?.PI_CACHE_RETENTION ?? process.env.PI_CACHE_RETENTION) ===
     "long";
   const retention = options?.cacheRetention || (longCache ? "long" : "short");
 
-  const thinkingOff = !model.reasoning || thinking?.type === "disabled";
-  const temperature =
-    thinkingOff &&
-    !compat?.supportsMidConvoEffort &&
-    compat?.supportsTemperature !== false
-      ? options?.temperature
-      : undefined;
-  const body = {
-    ...(temperature !== undefined && { temperature }),
-    ...(options?.toolChoice && { tool_choice: { type: options.toolChoice } }),
-  };
-
-  const heldBack =
-    Math.min(maxTokens > 0 ? maxTokens : Infinity, MAX_OUTPUT_RESERVE) +
-    BLOCKING_MARGIN;
+  const heldBack = Math.min(maxTokens, MAX_OUTPUT_RESERVE) + BLOCKING_MARGIN;
 
   const env: Record<string, string | undefined> = { ...process.env };
-  if (env.CLAUDECODE) for (const name of PARENT_SESSION_VARS) delete env[name];
+  for (const name of Object.keys(env))
+    if (CLAUDE_CODE_VARS.test(name) && !LOGIN_AND_NETWORK_VARS.has(name))
+      delete env[name];
   Object.assign(env, options?.env, CHILD_ENV, {
-    CLAUDE_CODE_MAX_OUTPUT_TOKENS: maxTokens > 0 ? String(maxTokens) : "",
+    // Left alone, Claude Code sends an effort of its own.
+    CLAUDE_CODE_EFFORT_LEVEL: effort ?? "unset",
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxTokens),
     CLAUDE_CODE_MAX_CONTEXT_TOKENS:
       model.contextWindow > 0 ? String(model.contextWindow + heldBack) : "",
     CLAUDE_CODE_MAX_RETRIES: String(options?.maxRetries ?? 0),
     API_TIMEOUT_MS: String(options?.timeoutMs ?? ""),
     DISABLE_PROMPT_CACHING: retention === "none" ? "1" : "",
-    CLAUDE_CODE_EXTRA_BODY: Object.keys(body).length
-      ? JSON.stringify(body)
-      : "",
   });
   for (const [name, value] of Object.entries(env)) if (!value) delete env[name];
 
@@ -177,7 +210,6 @@ export function queryOptions(
     verbatimPrompts: true,
     includePartialMessages: true,
     stderr,
-    ...(effort && { effort }),
     ...(thinking && { thinking }),
   };
 }
