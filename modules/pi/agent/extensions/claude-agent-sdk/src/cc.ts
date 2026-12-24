@@ -31,7 +31,6 @@ const CHILD_ENV: Record<string, string> = {
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
-  MAX_MCP_OUTPUT_TOKENS: "200000",
   // Features pi has no use for. Most of them do nothing without Claude Code's
   // own tools; this keeps it so.
   CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
@@ -74,17 +73,15 @@ interface QuerySetup {
   systemPrompt: string;
   cwd: string;
   stderr: (data: string) => void;
-  resume?: string;
 }
 
-export const compatOf = (model: ai.Model<ai.Api>) =>
+const compatOf = (model: ai.Model<ai.Api>) =>
   getModels("anthropic").find(({ id }) => id === model.id)?.compat;
 
-/** `resume` is the text a resumed turn starts with, if it is resumed. */
 export function queryOptions(
   model: ai.Model<ai.Api>,
   options: ai.SimpleStreamOptions | undefined,
-  { systemPrompt, cwd, stderr, resume }: QuerySetup,
+  { systemPrompt, cwd, stderr }: QuerySetup,
 ): cc.Options {
   // As pi-ai works them out for Anthropic's API. Left alone, Claude Code picks
   // a cap of its own and gives a model that thinks to a budget its largest
@@ -152,12 +149,6 @@ export function queryOptions(
     CLAUDE_CODE_EXTRA_BODY: Object.keys(body).length
       ? JSON.stringify(body)
       : "",
-    // Without these, Claude Code answers a prompt sent after a tool result by
-    // first inventing an assistant reply to put between them.
-    CLAUDE_CODE_RESUME_INTERRUPTED_TURN: resume === undefined ? "" : "1",
-    CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS:
-      resume === undefined ? "1" : "0",
-    CLAUDE_CODE_RESUME_PROMPT: resume,
   });
   for (const [name, value] of Object.entries(env)) if (!value) delete env[name];
 
