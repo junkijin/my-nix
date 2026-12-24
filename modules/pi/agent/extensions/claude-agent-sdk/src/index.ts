@@ -1,9 +1,3 @@
-// pi's conversation goes to Claude Code as a session to resume, for as much of
-// it as Claude Code recorded itself (record.ts), and as a prompt for the rest
-// (convert.ts). Claude Code's answer comes back through pi-ai's own reader of
-// Anthropic's stream. Of what pi-ai asks of a provider, three things are not
-// done, because the request is Claude Code's to build and send (see
-// AGENTS.md): `onPayload`, `onResponse` and `headers`.
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import * as ai from "@earendil-works/pi-ai/compat";
 import * as pi from "@earendil-works/pi-coding-agent";
@@ -27,11 +21,9 @@ type Call = {
   systemPrompt: string;
   tools: Tool[];
   messages: convert.Message[];
-  /** Of the conversation up to each message. */
   digests: string[];
 };
 
-/** A pi session: where it runs, and the records kept in it. */
 interface Session {
   cwd: string;
   branch: () => pi.SessionEntry[];
@@ -44,7 +36,7 @@ const anthropic = ai.anthropicMessagesApi();
 const encoder = new TextEncoder();
 
 /** Claude Code drops a tool whose schema is not a plain object and then
- *  answers calls to it itself. The tools come from other extensions too. */
+ *  answers calls to it itself. */
 const servable = (tools: readonly ai.Tool[]) =>
   tools.filter((tool): tool is Tool => {
     const schema: { type?: unknown } = tool.parameters ?? {};
@@ -52,10 +44,8 @@ const servable = (tools: readonly ai.Tool[]) =>
     return schema.type === "object" && !union;
   });
 
-/** Only tells Claude Code of the tools: pi runs them, and their results go with
- *  its next call. Schemas are served as pi declares them (TypeBox is JSON
- *  Schema at runtime). The SDK's own tool helper wants Zod, and the round trip
- *  through it flattens nested schemas. */
+/** The SDK's own tool helper wants Zod, and the round trip through it flattens
+ *  nested schemas. */
 async function toolServer(
   tools: readonly Tool[],
 ): Promise<Record<string, cc.McpSdkServerConfigWithInstance>> {
@@ -73,14 +63,12 @@ async function toolServer(
       inputSchema: parameters,
     })),
   }));
-  // Never answered: with a result, Claude Code would call the API again before
-  // it is stopped.
+  // With a result, Claude Code would call the API again before it is stopped.
   const unanswered = new Promise<never>(() => {});
   instance.server.setRequestHandler(CallToolRequestSchema, () => unanswered);
   return { pi: { type: "sdk", name: "pi", instance } };
 }
 
-/** Passes the answer on to pi, once `onAnswer` has seen it whole. */
 async function relay(
   from: ai.AssistantMessageEventStream,
   to: ai.AssistantMessageEventStream,
@@ -93,14 +81,10 @@ async function relay(
   to.end();
 }
 
-/** One call's answer. Claude Code passes on the events of Anthropic's stream;
- *  they go, as the server-sent events they came as, to pi-ai's reader of that
- *  stream, so that pi sees the answer as it would from Anthropic's API. */
 class Turn {
   ended = false;
   responseId?: string;
   stopReason?: string | null;
-  /** Called with the answer as pi will hold it, before pi has it. */
   onAnswer?: (answer: ai.AssistantMessage) => void;
   private body?: ReadableStreamDefaultController<Uint8Array>;
 
@@ -136,21 +120,17 @@ class Turn {
   }
 }
 
-/** A Claude Code process, which answers one call. */
 class Query {
   settled = Promise.resolve();
 
   private readonly turn: Turn;
-  /** Whether the call must leave the session as it was. */
   private readonly detached: boolean;
   private query?: cc.Query;
   private dead = false;
   private finished = false;
   private stderr = "";
-  /** The last message Claude Code recorded. */
-  private recorded?: { id: string; uuid: string };
-  /** Whether anything came of the prompt. */
-  private heard = false;
+  private lastRecorded?: { id: string; uuid: string };
+  private responded = false;
   private inputGate = Promise.withResolvers<void>();
 
   constructor(turn: Turn, detached: boolean, signal?: AbortSignal) {
@@ -170,7 +150,6 @@ class Query {
     await this.inputGate.promise;
   }
 
-  /** The messages end when the process does, so returning means it is gone. */
   private async consume(query: cc.Query) {
     this.query = query;
     const { turn } = this;
@@ -179,24 +158,22 @@ class Query {
         "parent_tool_use_id" in message && message.parent_tool_use_id;
       if (this.dead || subagent) continue;
       if (message.type === "stream_event") {
-        this.heard = true;
+        this.responded = true;
         const { event } = message;
-        // Claude Code retries a stalled stream, which pi's reading of it does
-        // not follow.
         if (event.type === "message_start" && turn.responseId)
           this.fail(STALLED);
         turn.send(event);
-        // The answer is whole, but Claude Code would go on: wait for the tools,
-        // or tell the model to resume.
+        // Claude Code would go on: wait for the tools, or tell the model to
+        // resume.
         if (turn.ended && turn.stopReason === "tool_use")
           this.fail("Stopped at the tool calls");
         if (turn.ended && turn.stopReason === "max_tokens")
           this.fail("Stopped at the output limit");
       } else if (message.type === "assistant") {
         // A message whose stream stalled can also arrive whole.
-        this.heard = true;
+        this.responded = true;
         const { id, model } = message.message;
-        this.recorded = { id, uuid: message.uuid };
+        this.lastRecorded = { id, uuid: message.uuid };
         if (model !== convert.SYNTHETIC_MODEL && id !== turn.responseId)
           this.fail(STALLED);
       } else if (message.type === "result") {
@@ -204,7 +181,7 @@ class Query {
         const error = success ? message.result : message.errors?.join("\n");
         if (!success || message.is_error) {
           const reason = error || `Claude Code failed: ${message.subtype}`;
-          if (!this.heard) throw new Error(reason);
+          if (!this.responded) throw new Error(reason);
           turn.end(reason);
         } else if (!turn.responseId) turn.end("Claude Code answered by itself");
         this.finished = true;
@@ -222,8 +199,8 @@ class Query {
     void this.shutdown();
   }
 
-  /** close() alone lets the turn go on and call the API again; interrupt()
-   *  first ends it in about 40ms with no further call (Claude Code 2.1.321). */
+  /** close() alone lets the turn go on and call the API again (Claude Code
+   *  2.1.321). */
   private async shutdown() {
     const query = this.query;
     const interrupted = query?.interrupt().catch(() => {});
@@ -252,9 +229,7 @@ class Query {
     try {
       await run(recorded);
     } catch (error) {
-      // A session Claude Code no longer takes costs what it recorded, not the
-      // conversation.
-      if (!recorded || this.heard || this.dead) throw error;
+      if (!recorded || this.responded || this.dead) throw error;
       await run();
     }
   }
@@ -269,19 +244,17 @@ class Query {
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
     const cwd = session?.cwd ?? process.cwd();
     const id = recorded?.session ?? randomUUID();
-    // A call of its own leaves the session as it was.
     let save = this.detached ? undefined : session?.save;
     let at = recorded?.entries.length ?? 0;
     const trySave: Session["save"] = (type, data) => {
       try {
         save?.(type, data);
       } catch {
-        // Nothing after a gap is of use.
         save = undefined;
       }
     };
     this.turn.onAnswer = (answer) => {
-      const { id: responseId, uuid } = this.recorded ?? {};
+      const { id: responseId, uuid } = this.lastRecorded ?? {};
       if (!uuid || responseId !== answer.responseId) return;
       const digest = record.extend(call.digests.at(-1) ?? "", answer);
       trySave(record.MARK, { session: id, uuid, digest });
@@ -311,8 +284,8 @@ class Query {
             : { persistSession: false }),
         ...((recorded || save) && { sessionStoreFlush: "eager" }),
       };
-      // The store needs a local transcript to mirror. To resume, the SDK keeps
-      // that in a directory of its own, which it deletes.
+      // The store only mirrors a local transcript. To resume, the SDK keeps that
+      // in a directory of its own.
       if (!recorded && save) {
         sdkOptions.env = await temporaryConfig(sdkOptions.env);
         configDir = sdkOptions.env.CLAUDE_CONFIG_DIR;
@@ -322,8 +295,6 @@ class Query {
       const content = convert.prompt(call.messages, recorded?.covers ?? 0);
       const prompt = this.input(content);
       const query = sdk.query({ prompt, options: sdkOptions });
-      // A stopped query ends its messages with an error; so does one that
-      // reported its own.
       await this.consume(query).finally(() => query.close());
     } finally {
       if (configDir)
@@ -332,6 +303,8 @@ class Query {
   }
 }
 
+/** `onPayload`, `onResponse` and `headers` are left out: the request is Claude
+ *  Code's to build and send. */
 function streamClaudeCode(
   model: ai.Model<ai.Api>,
   context: ai.Context,
@@ -346,7 +319,6 @@ function streamClaudeCode(
     messages,
     digests: record.digests(messages),
   };
-  // A call that must leave the session as it was gets a query of its own.
   const session =
     options?.cacheRetention === "none" || options?.disableContinuation
       ? undefined

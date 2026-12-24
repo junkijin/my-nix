@@ -1,14 +1,9 @@
-// pi's messages as the content of a user message, the one form the Agent SDK
-// takes. What no SDK session covers cannot go as the messages it was, since the
-// SDK takes none of the assistant's; it goes as text, in the user message that
-// follows it.
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type * as ai from "@earendil-works/pi-ai";
 
-/** The model of Claude Code's own messages, such as an error it also reports as the result. */
 export const SYNTHETIC_MODEL = "<synthetic>";
 
-const MEDIA_TYPES = [
+const SUPPORTED_IMAGE_TYPES = [
   "image/jpeg",
   "image/png",
   "image/gif",
@@ -23,15 +18,13 @@ export type Message = Exclude<ai.Message, ai.SystemMessage>;
 
 const text = (text: string): Text => ({ type: "text", text });
 
-/** Text and the images the API takes. An image it refuses would fail this call
- *  and every later one, since the history is sent again each time. */
 function apiContent(content: ai.UserMessage["content"]) {
   const blocks = typeof content === "string" ? [text(content)] : content;
   return blocks.flatMap((b): (Text | Image)[] => {
     if (b.type === "text") return b.text ? [text(b.text)] : [];
     const { data, mimeType } = b;
     if (!data || !mimeType) return [];
-    const media_type = MEDIA_TYPES.find((type) => type === mimeType);
+    const media_type = SUPPORTED_IMAGE_TYPES.find((type) => type === mimeType);
     if (!media_type) return [text(`[unsupported image: ${mimeType}]`)];
     return [{ type: "image", source: { type: "base64", media_type, data } }];
   });
@@ -42,8 +35,6 @@ const toolCalls = (message?: ai.Message) =>
     ? message.content.filter((b) => b.type === "toolCall")
     : [];
 
-/** The conversation without what pi-ai's own providers leave out when they
- *  replay it: answers that failed, and the results of the calls in them. */
 export function replayed(messages: readonly ai.Message[]): Message[] {
   const calls = new Set<string>();
   return messages.filter((message): message is Message => {
@@ -56,8 +47,6 @@ export function replayed(messages: readonly ai.Message[]): Message[] {
   });
 }
 
-/** A conversation as text, with its images in their places. Thinking is left
- *  out, as only the model that signed it may have it back. */
 function transcript(messages: readonly Message[]): Block[] {
   const parts = messages.flatMap((message): Block[] => {
     if (message.role === "user")
@@ -72,6 +61,7 @@ function transcript(messages: readonly Message[]): Block[] {
     }
     const said = message.content.flatMap((b) => {
       if (b.type === "text") return b.text ? [text(b.text)] : [];
+      // Only the model that signed a thinking block may have it back.
       if (b.type !== "toolCall") return [];
       const input = JSON.stringify(b.arguments ?? {});
       return [text(`<tool_call name="${b.name}">${input}</tool_call>`)];
@@ -87,8 +77,7 @@ function transcript(messages: readonly Message[]): Block[] {
   ];
 }
 
-/** Text blocks next to each other as one. */
-function joined(blocks: readonly Block[]) {
+function joinAdjacentText(blocks: readonly Block[]) {
   const out: Block[] = [];
   for (const block of blocks) {
     const last = out.at(-1);
@@ -99,8 +88,6 @@ function joined(blocks: readonly Block[]) {
   return out;
 }
 
-/** What to send to a session that covers the first messages: the results of
- *  the calls it ends with, which the API wants first, then the rest. */
 export function prompt(messages: readonly Message[], covered: number): Block[] {
   const rest = messages.slice(covered);
   const results = toolCalls(messages[covered - 1]).map(({ id }): Block => {
@@ -122,9 +109,10 @@ export function prompt(messages: readonly Message[], covered: number): Block[] {
   const asked = rest
     .slice(said)
     .flatMap((m) => (m.role === "user" ? apiContent(m.content) : []));
-  const told = said ? joined(transcript(rest.slice(0, said))) : [];
+  const told = said ? joinAdjacentText(transcript(rest.slice(0, said))) : [];
   if (told.length)
     told.push(text(asked.length ? "It goes on:" : "Go on from where it ends."));
+  // The API wants tool results first.
   const blocks = [...results, ...told, ...asked];
   return blocks.length ? blocks : [text("Continue.")];
 }
