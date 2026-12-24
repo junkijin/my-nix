@@ -127,8 +127,7 @@ export function leading(messages: readonly ai.Message[], inPlace = false) {
 }
 
 /** What Claude Code tells the model by itself around a user message:
- *  attachments, such as the user's email address, where it saved the images,
- *  and NO_REPLY. */
+ *  attachments, where it saved the images, and NO_REPLY. */
 const isNote = ({ type, isMeta, message }: Entry) => {
   const said = message && textOf(message.content ?? "");
   return (

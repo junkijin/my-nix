@@ -426,12 +426,8 @@ class LiveQuery {
             : { sessionId: id, sessionStore }),
         sessionStoreFlush: "eager",
       };
-      // The store needs a local transcript to mirror. To resume, the SDK keeps
-      // that in a directory of its own, which it deletes.
-      if (!resume && !this.detached) {
-        sdkOptions.env = await temporaryConfig(sdkOptions.env);
-        configDir = sdkOptions.env.CLAUDE_CONFIG_DIR;
-      }
+      sdkOptions.env = await temporaryConfig(sdkOptions.env);
+      configDir = sdkOptions.env.CLAUDE_CONFIG_DIR;
       if (this.dead) return;
 
       // Not spawned by hand: the system prompt reaches the process only after

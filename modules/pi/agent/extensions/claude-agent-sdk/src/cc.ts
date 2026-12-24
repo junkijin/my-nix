@@ -3,7 +3,7 @@ import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type * as ai from "@earendil-works/pi-ai";
 import { getModels } from "@earendil-works/pi-ai/compat";
 import { existsSync } from "node:fs";
-import { copyFile, mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -182,17 +182,22 @@ export function queryOptions(
   };
 }
 
-/** A config directory for one query, to be deleted after it, such as the SDK
- *  makes for a query that resumes from a session store. The global config is
- *  copied because it holds the device ID that requests carry. The login stays
- *  where it is: Claude Code would otherwise look for one of this directory. */
+/** A config directory for one query, to be deleted after it. The SDK copies it
+ *  for a query that resumes from a session store. The global config is needed
+ *  for the device and account IDs that requests carry. Without the email
+ *  address in it, Claude Code does not tell the model that address, which no
+ *  setting turns off. The login stays where it is: Claude Code would otherwise
+ *  look for one of this directory. */
 export async function temporaryConfig(env: cc.Options["env"] = {}) {
   const { CLAUDE_CONFIG_DIR: own, CLAUDE_SECURESTORAGE_CONFIG_DIR: login } =
     env;
   const dir = await mkdtemp(join(tmpdir(), "pi-claude-"));
   const globalConfig = join(own ?? homedir(), ".claude.json");
-  if (existsSync(globalConfig))
-    await copyFile(globalConfig, join(dir, ".claude.json"));
+  if (existsSync(globalConfig)) {
+    const config = JSON.parse(await readFile(globalConfig, "utf8"));
+    delete config.oauthAccount?.emailAddress;
+    await writeFile(join(dir, ".claude.json"), JSON.stringify(config));
+  }
   return {
     ...env,
     CLAUDE_CONFIG_DIR: dir,
