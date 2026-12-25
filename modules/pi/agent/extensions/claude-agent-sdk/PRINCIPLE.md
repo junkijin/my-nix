@@ -1,27 +1,23 @@
-pi-claude-agent-sdk lets pi use Claude models through Claude Code and a Claude subscription. These principles decide what the extension does and does not do.
+pi-claude-agent-sdk lets pi use Claude models through Claude Code and a Claude subscription. These principles decide what the extension does and does not do. Where two of them conflict, the earlier one wins.
 
-## pi is in charge; Claude Code is only the way to the model
+## Only what can be reached from outside
 
-- pi owns the conversation, the system prompt, the tools, compaction and retries.
-- Claude Code's session is derived from pi's history. Where the two differ, pi is right.
-- The provider keeps its own state in the pi session.
+- Use environment variables, SDK options and the SDK's own methods. Do not patch the SDK or Claude Code, and do not intercept or alter the requests they send.
+- What is not documented may be used if it can be observed. The tests pin it down, because an update can change it without notice.
+- End a query with the SDK's own methods, never with a signal.
 
-## The model hears only from pi, and a request is the one pi asked for
+## What Claude Code records is its own
 
-- Turn off whatever Claude Code would add or decide on its own, as far as it can be turned off.
-- Request settings and tool definitions follow the rules pi-ai uses for Anthropic's API, as far as Claude Code has an option for them.
-- What is recorded and what pi shows always agree.
+- Save its entries as they come and give them back as they were. Reading and reusing them is fine. Never rebuild, change or make up one, not even to save time or cache.
+- Every call must give the right result without a recording. A recording only saves time and keeps the conversation in its own form. When in doubt, start without one.
 
-## Only the Agent SDK's normal paths
+## The SDK is only the way to Claude
 
-- Do not patch the SDK. Do not kill processes from outside, such as with a signal; ending a query with the SDK's own methods is fine. Do not intercept or alter API requests.
-- Stay inside this line even if it means losing a feature: crossing it risks the Terms of Service.
-- Use the documented way when there is one. Choose it even if some behavior changes, as long as the requests to the model stay the same.
-- What Claude Code records is its own. Save the SDK's entries as they come and give them back as they were. Reading them is fine; never rebuild, change or make up one.
-- What Claude Code did not record goes to the model as text. This is the one case where a request may differ from the one pi asked for.
-- Keep custom code to a minimum. Leave to the SDK what the SDK can do.
+- Turn off whatever Claude Code would add, keep or decide on its own, as far as it can be turned off.
+- pi owns the conversation, the system prompt, the tools, compaction and retries. Where Claude Code's session differs from pi's, pi is right.
+- The model hears only from pi, and a request is the one pi asked for.
 
-## A cold start is always correct; everything else is an optimisation
+## As much of pi-ai as possible
 
-- Every call must give the right result when answered by a cold start.
-- Reusing a recorded session only saves time and cache, and keeps the conversation in its own form. When in doubt, start cold.
+- pi-ai's own Anthropic adapter builds the requests and reads the answers. The extension only replaces the way to the API, so the provider can do whatever the adapter can.
+- What Claude Code cannot deliver is switched off in the model catalog, where pi-ai looks before it asks.

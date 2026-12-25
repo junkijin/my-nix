@@ -5,7 +5,11 @@
   "description": "Claude models in pi through Claude Code and a Claude subscription.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p ."
+    "link-pi": "ln -sfn \"$(dirname \"$(readlink -f \"$(command -v pi)\")\")/../lib/pi/node_modules/@earendil-works\" node_modules/@earendil-works",
+    "pretypecheck": "npm run --silent link-pi",
+    "typecheck": "tsc -p .",
+    "pretest": "npm run --silent link-pi",
+    "test": "node --test test/*.test.ts"
   },
   "pi": {
     "extensions": [
