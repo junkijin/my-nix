@@ -24,7 +24,9 @@
       # nvim-treesitter builds parsers with it (and Xcode CLT's cc)
       tree-sitter
       # LSP
-      nixd
+      # nixd 2.9.4 doesn't build with LLVM 23. Drop the override once
+      # nixpkgs-unstable has https://github.com/NixOS/nixpkgs/pull/606829.
+      (nixd.override { llvmPackages = llvmPackages_21; })
       tailwindcss-language-server
       # conform
       stylua
