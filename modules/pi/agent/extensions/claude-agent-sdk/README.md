@@ -2,7 +2,7 @@
 
 Claude 구독으로 pi에서 Claude 모델을 쓰는 provider.
 
-모델은 `/model`에서 `claude-agent-sdk/...`로 고른다. 로그인은 Claude Code의 것을 쓴다(`claude auth login`).
+모델은 `/model`에서 `claude-agent-sdk/...`로 고른다. 로그인은 pi에 넣은 OAuth token으로만 한다. `claude setup-token`으로 만들어 pi의 `/login claude-agent-sdk`에 넣는다. 넣은 token이 없으면 요청을 보내지 않는다. Claude Code의 로그인과 환경 변수의 token이나 API key는 쓰지 않는다.
 
 ## 구조
 
@@ -22,7 +22,8 @@ Claude 구독으로 pi에서 Claude 모델을 쓰는 provider.
 ## 한계
 
 - Claude Code의 billing header와 "You are a Claude agent…" system block은 끌 수 없다.
-- Team이나 Enterprise 계정으로 로그인하면 Claude Code의 내장 mod(`sec-default`)가 `mod/`를 건너뛰어, 이메일 주소, 날짜, 실행 환경이 모델에게 전달된다.
+- 조직이 managed settings를 내려보내면 Claude Code의 내장 mod(`sec-default`)가 `mod/`를 건너뛰어, 이메일 주소, 날짜, 실행 환경이 모델에게 전달된다.
+- 요청의 `account_uuid`는 넣은 token의 계정이 아니라 `~/.claude.json`에 있는 계정의 것이다.
 - Claude Code가 요청과 별도로 `/api/claude_code/settings`와 `/api/claude_code/policy_limits`를 조회한다.
 - 사용자 메시지의 큰 이미지는 Claude Code가 줄이거나 다시 압축한다. tool 결과의 이미지는 base64로 5MB까지만 보낼 수 있다.
 - 이름이 `ToolSearch`인 tool과 내용이 `(no content)`뿐인 답변은 Claude Code가 뺀다.

@@ -97,6 +97,7 @@ export async function messagesApi(directory: string) {
   const elsewhere: string[] = [];
   /** Who is at the other end, by port. */
   const names = new Map<number | undefined, string>();
+  let managed: object | undefined;
   let answer: (asked: Asked, at: number) => Said | Refused | undefined = () => ({
     blocks: [{ type: "text", text: "ok" }],
   });
@@ -107,7 +108,12 @@ export async function messagesApi(directory: string) {
     for await (const chunk of request) chunks.push(chunk);
     if (!request.url?.startsWith("/v1/messages?")) {
       others.add(`${request.method} ${request.url}`);
-      response.writeHead(404).end();
+      if (!managed || request.url !== "/api/claude_code/settings") {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ uuid: randomUUID(), checksum: "sha256:0", settings: managed }));
       return;
     }
     const by = names.get(request.socket.remotePort) ?? "";
@@ -177,6 +183,10 @@ export async function messagesApi(directory: string) {
     script(...said: (Said | Refused | undefined)[]) {
       asked.length = 0;
       answer = (_, at) => said[Math.min(at, said.length - 1)];
+    },
+    /** Has the organization manage the settings of whoever asks from now on. */
+    manage(settings: object) {
+      managed = settings;
     },
     close() {
       server.closeAllConnections();

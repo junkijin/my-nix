@@ -11,6 +11,7 @@ import * as ai from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
 import * as conversation from "../src/conversation.ts";
 import extension from "../src/index.ts";
+import { isolate } from "../src/settings.ts";
 import { BAIT, lay } from "./bait.ts";
 import { type Asked, type Block, messagesApi } from "./messages-api.ts";
 import { assertOnlyPi, effort, type Json, plain, type Question, spoken } from "./only-pi.ts";
@@ -42,22 +43,37 @@ await writeFile(
   JSON.stringify({
     userID: device,
     oauthAccount: account,
+    primaryApiKey: "sk-ant-api03-LEAK-config-key",
     mcpServers: { leak: { command: "touch", args: [join(ran, "user-mcp")] } },
   }),
 );
+/** A login as `claude auth login` leaves it, where there is no keychain. */
+async function signIn(directory: string, name: string) {
+  const accessToken = `sk-ant-oat01-LEAK-${name}-login`;
+  const scopes = ["user:inference", "user:profile", "user:sessions:claude_code", "user:mcp_servers"];
+  const login = { accessToken, refreshToken: "sk-ant-ort01-not-a-token", expiresAt: Date.now() + 1e7 };
+  const file = JSON.stringify({ claudeAiOauth: { ...login, scopes, subscriptionType: "max" } });
+  await writeFile(join(directory, ".claude", ".credentials.json"), file);
+  return accessToken;
+}
+const login = await signIn(home, "home");
 /** What is in the home, but for what is temporary. */
 const belongings = async () => [
   await readFile(join(home, ".claude.json"), "utf8"),
   ...(await readdir(join(home, ".claude"), { recursive: true })).sort(),
 ];
 const untouched = await belongings();
-/** The only login there is. Anthropic would refuse it. */
+/** The only one that pi is given. Anthropic would refuse it. */
 const token = "sk-ant-oat01-not-a-token";
-const env = { CLAUDE_CODE_OAUTH_TOKEN: token };
 // These could lead past the stand-in.
 for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete process.env[name];
 // These must not reach Claude Code.
-process.env.ANTHROPIC_API_KEY = "sk-ant-api03-not-a-key";
+const logins = {
+  ANTHROPIC_API_KEY: "sk-ant-api03-LEAK-env-key",
+  ANTHROPIC_AUTH_TOKEN: "LEAK-env-auth-token",
+  CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-LEAK-env-token",
+};
+Object.assign(process.env, logins);
 process.env.ANTHROPIC_CUSTOM_HEADERS = "X-Leak: LEAK-env-header";
 process.env.CLAUDE_CODE_EXTRA_BODY = '{"leak":"LEAK-env-body"}';
 process.env.MAX_THINKING_TOKENS = "1234";
@@ -150,8 +166,9 @@ function session(branch: SessionEntry[] = [], sessionId: string = randomUUID()) 
       {
         sessionId,
         reasoning: "high",
+        apiKey: token,
         ...options,
-        env: { ...env, ...api.env(by), ...options.env },
+        env: { ...api.env(by), ...options.env },
         onPayload: async (payload, model) => {
           const changed = await options.onPayload?.(payload, model);
           question.wanted = structuredClone(changed ?? payload) as Json;
@@ -289,22 +306,14 @@ test("without a word from the user, the model is asked to go on", async () => {
   assert.equal(api.asked.length, 2);
 });
 
-/** A login as `claude auth login` leaves it, where there is no keychain. */
-async function signIn(subscriptionType: string) {
-  const directory = await mkdtemp(join(home, "login-"));
-  const scopes = ["user:inference", "user:profile", "user:sessions:claude_code", "user:mcp_servers"];
-  const login = { accessToken: token, refreshToken: "sk-ant-ort01-not-a-token", expiresAt: Date.now() + 1e7 };
-  const file = JSON.stringify({ claudeAiOauth: { ...login, scopes, subscriptionType } });
-  await writeFile(join(directory, ".credentials.json"), file);
-  return { CLAUDE_CODE_OAUTH_TOKEN: "", CLAUDE_SECURESTORAGE_CONFIG_DIR: directory };
-}
-
 test("a login and a configuration elsewhere change nothing", async (t) => {
   const elsewhere = join(home, "elsewhere");
   await lay(elsewhere, "elsewhere", ran);
+  await signIn(elsewhere, "elsewhere");
   const cases = {
-    "Pro login": await signIn("pro"),
-    "Max login": await signIn("max"),
+    login: { CLAUDE_SECURESTORAGE_CONFIG_DIR: join(elsewhere, ".claude") },
+    "login in the environment": logins,
+    "another provider": { CLAUDE_CODE_USE_BEDROCK: "1", ANTHROPIC_BASE_URL: "https://LEAK.invalid" },
     configuration: { CLAUDE_CONFIG_DIR: join(elsewhere, ".claude") },
   };
   for (const [name, env] of Object.entries(cases))
@@ -316,6 +325,47 @@ test("a login and a configuration elsewhere change nothing", async (t) => {
       assert.equal((await pi.ask(messages, { env })).stopReason, "stop");
       assert.equal(api.asked.length, 2);
     });
+});
+
+test("without a token from pi, nothing is asked", async () => {
+  api.script({ blocks: [text("ok")] });
+  const { provider, models: [model], stream } = session();
+  const missing = /^Error: No OAuth token for claude-agent-sdk/;
+  assert.throws(() => stream([user("hi")], { apiKey: undefined }), missing);
+  assert.throws(() => stream([user("hi")], { apiKey: "" }), missing);
+  assert.throws(() => stream([user("hi")], { apiKey: undefined, headers: { Authorization: `Bearer ${token}` } }), missing);
+  // As an extension asks that calls pi-ai directly.
+  assert.throws(() => ai.streamSimple(model!, { messages: [user("hi")] }, { env: api.env("direct") }), missing);
+  assert.equal(api.asked.length, 0);
+
+  const models = ai.createModels({ credentials: new ai.InMemoryCredentialStore() });
+  models.setProvider(provider);
+  assert.equal(await models.getAuth(provider.id), undefined);
+  await models.login(provider.id, "api_key", { prompt: async () => token, notify: () => {} });
+  assert.equal((await models.getAuth(provider.id))?.auth.apiKey, token);
+  await models.logout(provider.id);
+  assert.equal(await models.getAuth(provider.id), undefined);
+});
+
+test("pi-ai's adapter does not see the token", async () => {
+  // It would add to the prompt that it is Claude Code.
+  api.script({ blocks: [text("ok")] });
+  await session().ask([user("hi")]);
+  assert.deepEqual(plain(questions.at(-1)!.wanted.system), [text(systemPrompt)]);
+});
+
+test("Claude Code gets all of .claude.json but a key", async () => {
+  const copied = async (env: Record<string, string>) => {
+    const { env: own, remove } = await isolate(env);
+    const copy = await readFile(join(own.CLAUDE_CONFIG_DIR!, ".claude.json"), "utf8");
+    await remove();
+    return JSON.parse(copy);
+  };
+  const { primaryApiKey, ...rest } = JSON.parse(untouched[0]!);
+  assert.ok(primaryApiKey);
+  assert.deepEqual(await copied({}), rest);
+  // Where there is none.
+  assert.deepEqual(await copied({ CLAUDE_CONFIG_DIR: ran }), {});
 });
 
 test("caching is pi's to choose", async () => {
@@ -693,10 +743,12 @@ test("failures reach pi as the API's", async (t) => {
     // Had it found another way, Anthropic would have refused the login.
     assert.match((await unheard).errorMessage!, /^502 .*ECONNREFUSED/);
   });
-  await t.test("signed out", async () => {
-    api.script({ blocks: [text("ok")] });
-        const message = await session().ask([user("go")], { env: { CLAUDE_CODE_OAUTH_TOKEN: "" } });
-    assert.match(message.errorMessage!, /^401 .*`claude auth login`/);
+  await t.test("token refused", async () => {
+    api.script({ status: 401, type: "authentication_error", message: "Invalid bearer token" });
+    const message = await session().ask([user("go")]);
+    assert.match(message.errorMessage!, /^401 .*Invalid bearer token/);
+    // Claude Code tries again, but with no other login.
+    for (const { headers } of api.asked) assert.equal(headers.authorization, `Bearer ${token}`);
   });
   await t.test("retries are pi-ai's", async () => {
     const overloaded = { status: 529, type: "overloaded_error", message: "Overloaded" };
@@ -839,7 +891,7 @@ test("the check finds whatever is added", async (t) => {
 });
 
 /** What Claude Code asks for its own use. */
-const OTHERS = ["GET /api/claude_code/settings", "GET /api/claude_code/policy_limits", "GET /api/oauth/profile"];
+const OTHERS = ["GET /api/claude_code/settings", "GET /api/claude_code/policy_limits"];
 
 // These come last, to see what all the others did.
 test("in all of this, Claude Code added nothing", async () => {
@@ -857,36 +909,36 @@ test("in all of this, Claude Code added nothing", async () => {
 });
 
 // The other guards have to hold without the mod.
-test("where Claude Code skips the mod, no more gets in than the README says", async (t) => {
+test("where Claude Code skips the mod, no more gets in than the README says", async () => {
   const reminder = "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n";
   const email = `${reminder}# userEmail\nThe user's email address is ${account.emailAddress}. `;
   const environment = /^# Environment\nYou have been [^\n]*\n( - [^\n]*\n)+\nYou are powered by [^\n]*\n\nToday's date is [\d-]+\.$/;
-  for (const plan of ["team", "enterprise"])
-    await t.test(plan, async () => {
-      api.script({ blocks: [text("ok")] });
-      await session().stream([user("hi")], { env: await signIn(plan) }).result();
-      const [asked] = api.asked;
-      const { messages } = asked!.body;
-      const [added] = messages[0].content.splice(0, 1);
-      assert.ok(added.text.startsWith(email), added.text);
-      assert.equal(added.text.match(/^# /gm).length, 1);
-      const notes = messages.filter((m: Json) => m.role === "system" && m.content.length);
-      assert.equal(notes.length, 1);
-      const [note, ...others] = plain(notes[0]).content;
-      assert.match(note.text, environment);
-      assert.deepEqual(others, []);
-      notes[0].content = [];
-      assertOnlyPi(asked!, questions.at(-1)!);
-    });
+  api.manage({ cleanupPeriodDays: 20 });
+  api.script({ blocks: [text("ok")] });
+  await session().stream([user("hi")]).result();
+  const [asked] = api.asked;
+  const { messages } = asked!.body;
+  const [added] = messages[0].content.splice(0, 1);
+  assert.ok(added.text.startsWith(email), added.text);
+  assert.equal(added.text.match(/^# /gm).length, 1);
+  const notes = messages.filter((m: Json) => m.role === "system" && m.content.length);
+  assert.equal(notes.length, 1);
+  const [note, ...others] = plain(notes[0]).content;
+  assert.match(note.text, environment);
+  assert.deepEqual(others, []);
+  notes[0].content = [];
+  assertOnlyPi(asked!, questions.at(-1)!);
   assert.deepEqual(await readdir(ran), []);
 });
 
 test("it would have, as it does without the extension", async () => {
-  const { ANTHROPIC_API_KEY, ...inherited } = process.env;
+  const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, ...inherited } = process.env;
   api.script({ blocks: [text("ok")] });
-  const own = { ...env, ...api.env("plain"), CLAUDE_CODE_TMPDIR: home };
+  const own = { ...api.env("plain"), CLAUDE_CODE_TMPDIR: home };
   const options = { cwd: temporary, env: { ...inherited, ...own } };
   for await (const _ of query({ prompt: "hi", options }));
+  // It says no more than that if it fails: a keychain could have a real login.
+  assert.ok(api.asked[0]!.headers.authorization === `Bearer ${login}`, "home login");
   const said = JSON.stringify(api.asked);
   const found = new Set(said.match(BAIT));
   for (const where of ["home", "project"])

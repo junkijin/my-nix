@@ -304,8 +304,6 @@ function failureOf(
   const type =
     api_error_type ??
     (signedOut ? "authentication_error" : status >= 500 ? "api_error" : "invalid_request_error");
-  if (signedOut)
-    return { status, type, message: text.replace("/login", "`claude auth login`") };
   if (!usageLimits.some((prefix) => text.startsWith(prefix)))
     return { status, type, message: text };
 

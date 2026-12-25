@@ -93,12 +93,12 @@ const MOD = resolve(
   "../..",
 );
 
-/** Set where pi was started, these could change the request, or have something
- *  other than the subscription pay for it. */
+/** From the environment, these could change the request, or have something other
+ *  than the given token pay for it. */
 const CLAUDE_CODE_VARS =
   /^(ANTHROPIC|API|BASH|CLAUDE|DISABLE|ENABLE|FALLBACK|FORCE|MAX|MCP|OTEL)_|^(CLAUDECODE|TRACEPARENT)$/;
-const LOGIN_AND_NETWORK_VARS =
-  /^CLAUDE_(CONFIG_DIR|SECURESTORAGE_CONFIG_DIR|CODE_(OAUTH_TOKEN|CERT_STORE|CLIENT_\w+|PROXY_\w+))$/;
+const CONFIG_AND_NETWORK_VARS =
+  /^CLAUDE_(CONFIG_DIR|CODE_(CERT_STORE|CLIENT_\w+|PROXY_\w+))$/;
 
 /** Headers that say who is asking stay Claude Code's. */
 const RESERVED_HEADERS =
@@ -135,8 +135,8 @@ export function environment(
   headers: Headers,
   options: StreamOptions,
 ): Env {
-  const inherited = Object.entries(process.env).filter(
-    ([name]) => !CLAUDE_CODE_VARS.test(name) || LOGIN_AND_NETWORK_VARS.test(name),
+  const inherited = Object.entries({ ...process.env, ...options.env }).filter(
+    ([name]) => !CLAUDE_CODE_VARS.test(name) || CONFIG_AND_NETWORK_VARS.test(name),
   );
   const cache = cacheMark(request);
   const custom = Object.entries(options.headers ?? {}).filter(
@@ -144,8 +144,8 @@ export function environment(
   );
   return {
     ...Object.fromEntries(inherited),
-    ...options.env,
     ...SWITCHES,
+    CLAUDE_CODE_OAUTH_TOKEN: options.apiKey,
     // What pi asks for and has a variable, or nothing but a variable.
     ANTHROPIC_BETAS: headers.get("anthropic-beta") ?? undefined,
     ANTHROPIC_CUSTOM_HEADERS:
@@ -164,15 +164,16 @@ export function environment(
 }
 
 /** A working directory and a configuration of Claude Code with nothing in them
- *  but the recorded session, and the login that `env` has without them. */
+ *  but the recorded session and a copy of the user's `.claude.json`. It is copied
+ *  whole, because nobody says what of it Claude Code needs. */
 export async function isolate(env: Env, recorded?: Recorded) {
-  const { CLAUDE_CONFIG_DIR: config, CLAUDE_SECURESTORAGE_CONFIG_DIR: login } = env;
+  const { CLAUDE_CONFIG_DIR: config } = env;
   const cwd = await mkdtemp(join(tmpdir(), "pi-claude-"));
   const own = join(cwd, "config");
   const project = "pi";
   await mkdir(join(own, "projects", project), { recursive: true });
-  const account = await identity(join(config ?? homedir(), ".claude.json"));
-  await writeFile(join(own, ".claude.json"), JSON.stringify(account));
+  const state = await stateOf(config ?? homedir());
+  await writeFile(join(own, ".claude.json"), JSON.stringify(state));
   if (recorded) {
     const file = join(own, "projects", project, `${recorded.session}.jsonl`);
     const lines = recorded.entries.map((entry) => `${JSON.stringify(entry)}\n`);
@@ -185,17 +186,19 @@ export async function isolate(env: Env, recorded?: Recorded) {
       CLAUDE_CODE_PROJECT_DIR_NAME: project,
       CLAUDE_CODE_TMPDIR: cwd,
       CLAUDE_CONFIG_DIR: own,
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: login ?? config ?? "",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: own,
     },
     remove: () => rm(cwd, { recursive: true, force: true, maxRetries: 5 }),
   };
 }
 
-/** The device and the account that requests carry. */
-async function identity(file: string) {
+/** What `.claude.json` holds, but for a key that Claude Code would use besides the
+ *  token. */
+async function stateOf(directory: string) {
   try {
-    const { userID, machineID, oauthAccount } = JSON.parse(await readFile(file, "utf8"));
-    return { userID, machineID, oauthAccount };
+    const file = await readFile(join(directory, ".claude.json"), "utf8");
+    const { primaryApiKey, ...state } = JSON.parse(file);
+    return state;
   } catch {
     return {};
   }
@@ -260,7 +263,8 @@ export async function queryOptions(request: ApiRequest): Promise<cc.Options> {
 
     tools: [],
     // Safe mode and `disableAllHooks` would stop the mod, too. What they keep out
-    // is not there: `isolate` leaves nothing of a user or a project to find.
+    // is not there: `isolate` leaves nothing of a user or a project to find but
+    // `.claude.json`, and `strictMcpConfig` the servers in that.
     settingSources: [],
     plugins: [{ type: "local", path: MOD }],
     strictMcpConfig: true,
