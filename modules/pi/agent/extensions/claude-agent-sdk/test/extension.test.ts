@@ -12,13 +12,11 @@ import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent
 import * as conversation from "../src/conversation.ts";
 import extension from "../src/index.ts";
 import { BAIT, lay } from "./bait.ts";
-import { type Block, messagesApi } from "./messages-api.ts";
-import { assertOnlyPi, effort, type Json, plain, spoken } from "./only-pi.ts";
+import { type Asked, type Block, messagesApi } from "./messages-api.ts";
+import { assertOnlyPi, effort, type Json, plain, type Question, spoken } from "./only-pi.ts";
 
 // pi does this, too: the SDK warns of history in a prompt.
 process.emitWarning = () => {};
-
-const api = await messagesApi();
 
 /** A home with a login and all that Claude Code could pick up from one, and the
  *  directory for temporary files, where it runs, with the same. */
@@ -26,6 +24,7 @@ const home = await mkdtemp(join(tmpdir(), "claude-agent-sdk-test-"));
 const temporary = join(home, "tmp");
 const ran = join(home, "ran");
 await mkdir(ran);
+const api = await messagesApi(home);
 await lay(home, "home", ran);
 await lay(temporary, "project", ran);
 process.env.HOME = home;
@@ -52,12 +51,11 @@ const belongings = async () => [
   ...(await readdir(join(home, ".claude"), { recursive: true })).sort(),
 ];
 const untouched = await belongings();
-const env = {
-  CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-not-a-token",
-  // Nothing but the stand-in can be reached.
-  HTTPS_PROXY: "http://127.0.0.1:9",
-  NO_PROXY: "127.0.0.1",
-};
+/** The only login there is. Anthropic would refuse it. */
+const token = "sk-ant-oat01-not-a-token";
+const env = { CLAUDE_CODE_OAUTH_TOKEN: token };
+// These could lead past the stand-in.
+for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete process.env[name];
 // These must not reach Claude Code.
 process.env.ANTHROPIC_API_KEY = "sk-ant-api03-not-a-key";
 process.env.ANTHROPIC_CUSTOM_HEADERS = "X-Leak: LEAK-env-header";
@@ -109,8 +107,8 @@ const call = (id: string, input: object | string = { path: id }, name = "read"):
 });
 const thought = (n: number): Block => ({ type: "thinking", thinking: `t${n}`, signature: `s${n}` });
 
-/** What pi-ai asked for. The place in here is the path the request goes to. */
-const wanted: Json[] = [];
+/** All that was ever asked of pi-ai. A request goes by its place in here. */
+const questions: Question[] = [];
 /** All that pi was given to keep. */
 const kept: object[] = [];
 
@@ -139,7 +137,13 @@ function session(branch: SessionEntry[] = [], sessionId: string = randomUUID()) 
     { model = "claude-opus-5-6", ...options }: ai.SimpleStreamOptions & { model?: string } = {},
     context: Partial<ai.Context> = { systemPrompt, tools },
   ) => {
-    const number = wanted.push({}) - 1;
+    const foreign = messages.flatMap((message) =>
+      message.role === "assistant" && message.model !== model
+        ? message.content.flatMap((block) => (block.type === "thinking" ? [block.thinkingSignature ?? ""] : []))
+        : [],
+    );
+    const question: Question = { wanted: {}, foreign };
+    const by = String(questions.push(question) - 1);
     return provider.streamSimple(
       models.find(({ id }) => id === model)!,
       ai.normalizeContext({ ...context, messages }),
@@ -147,10 +151,10 @@ function session(branch: SessionEntry[] = [], sessionId: string = randomUUID()) 
         sessionId,
         reasoning: "high",
         ...options,
-        env: { ...env, ...options.env, ANTHROPIC_BASE_URL: `${api.url}/${number}` },
+        env: { ...env, ...api.env(by), ...options.env },
         onPayload: async (payload, model) => {
           const changed = await options.onPayload?.(payload, model);
-          wanted[number] = structuredClone(changed ?? payload) as Json;
+          question.wanted = structuredClone(changed ?? payload) as Json;
           return changed;
         },
       },
@@ -163,15 +167,18 @@ function session(branch: SessionEntry[] = [], sessionId: string = randomUUID()) 
     stream,
     /** The answer, if every request for it says only what pi-ai asked for. */
     ask: async (...question: Parameters<typeof stream>) => {
-      const number = wanted.length;
+      const number = questions.length;
       const answer = await stream(...question).result();
       for (const asked of api.history)
-        if (asked.by === `/${number}`) assertOnlyPi(asked, wanted[number]!);
+        if (asked.by === String(number)) assertOnlyPi(asked, questions[number]!);
       return answer;
     },
     end: () => handlers.get("session_shutdown")?.({}, context),
   };
 }
+
+/** Asked with nobody at the other end, and early: it takes long to give up. */
+const unheard = session().ask([user("go")], { env: { HTTPS_PROXY: "http://127.0.0.1:9" } });
 
 test("Claude Code sends what pi-ai asks for, and nothing else", async (t) => {
   const { models, ask } = session();
@@ -213,7 +220,7 @@ test("other settings of a request arrive, too", async () => {
   assert.equal(JSON.parse(body.metadata.user_id).device_id, "0123456789abcdef".repeat(4));
   assert.equal(body.system.at(-1).cache_control.ttl, "1h");
   assert.equal(headers["x-trace"], "abc");
-  assert.equal(headers.authorization, `Bearer ${env.CLAUDE_CODE_OAUTH_TOKEN}`);
+  assert.equal(headers.authorization, `Bearer ${token}`);
   assert.match(String(headers["user-agent"]), /^claude-cli\/.*client-app\/other\/1/);
   assert.deepEqual(statuses, [200]);
   assert.equal(events.at(-1), "message_stop");
@@ -286,7 +293,7 @@ test("without a word from the user, the model is asked to go on", async () => {
 async function signIn(subscriptionType: string) {
   const directory = await mkdtemp(join(home, "login-"));
   const scopes = ["user:inference", "user:profile", "user:sessions:claude_code", "user:mcp_servers"];
-  const login = { accessToken: env.CLAUDE_CODE_OAUTH_TOKEN, refreshToken: "sk-ant-ort01-not-a-token", expiresAt: Date.now() + 1e7 };
+  const login = { accessToken: token, refreshToken: "sk-ant-ort01-not-a-token", expiresAt: Date.now() + 1e7 };
   const file = JSON.stringify({ claudeAiOauth: { ...login, scopes, subscriptionType } });
   await writeFile(join(directory, ".credentials.json"), file);
   return { CLAUDE_CODE_OAUTH_TOKEN: "", CLAUDE_SECURESTORAGE_CONFIG_DIR: directory };
@@ -457,14 +464,14 @@ test("a conversation of another provider goes on", async () => {
   assert.equal(api.asked.length, 2);
 });
 
-test("the thinking of another model is left out, and is back with the model", async () => {
+test("the thinking of a model stays in the conversation when another goes on", async () => {
   const pi = session();
   const messages = await toolsUsed(pi);
   api.script({ blocks: [text("ok")] });
   messages.push(user("Next"));
   const thinking = () => JSON.stringify(api.asked[0]!.body.messages).match(/"thinking":"t\d"/g);
   messages.push(await pi.ask(messages, { model: "claude-sonnet-5-6" }));
-  assert.equal(thinking(), null);
+  assert.equal(thinking()?.length, 2);
   assert.equal(pi.branch.length, 4);
   api.script({ blocks: [text("ok")] });
   await pi.ask([...messages, user("Back")]);
@@ -679,8 +686,13 @@ test("failures reach pi as the API's", async (t) => {
       assert.equal(ai.isRetryableAssistantError(message), retry, message.errorMessage);
       assert.equal(ai.isContextOverflow(message, 1e6), "overflow" in more, message.errorMessage);
       if ("status" in said) assert.deepEqual(statuses, [said.status]);
+      assert.equal(api.asked.length, 1);
       assert.equal(pi.branch.length, 0);
     });
+  await t.test("no way to the API", async () => {
+    // Had it found another way, Anthropic would have refused the login.
+    assert.match((await unheard).errorMessage!, /^502 .*ECONNREFUSED/);
+  });
   await t.test("signed out", async () => {
     api.script({ blocks: [text("ok")] });
         const message = await session().ask([user("go")], { env: { CLAUDE_CODE_OAUTH_TOKEN: "" } });
@@ -692,6 +704,24 @@ test("failures reach pi as the API's", async (t) => {
     assert.equal((await session().ask([user("go")], { maxRetries: 1 })).stopReason, "stop");
     assert.equal(api.asked.length, 2);
   });
+});
+
+test("Claude Code asks again only without what the API objects to", async (t) => {
+  const messages = await toolsUsed(session());
+  const beta = "effort-2025-11-24";
+  const cases = {
+    "a thought": { message: "messages.1.content.0: Invalid `signature` in `thinking` block", less: ({ body }: Asked) => !JSON.stringify(body.messages).includes('"thinking"') },
+    "a beta": { message: `Unexpected value(s) \`${beta}\` for the \`anthropic-beta\` header`, less: ({ headers }: Asked) => !String(headers["anthropic-beta"]).includes(beta) },
+    "something else": { message: "messages.0: no" },
+  };
+  for (const [name, { message, ...objection }] of Object.entries(cases))
+    await t.test(name, async () => {
+      api.script({ status: 400, type: "invalid_request_error", message });
+      const { errorMessage } = await session().ask([...messages, user("Next")]);
+      assert.ok(errorMessage!.includes(message), errorMessage);
+      assert.equal(api.asked.length, "less" in objection ? 2 : 1);
+      if ("less" in objection) assert.deepEqual(api.asked.map(objection.less), [false, true]);
+    });
 });
 
 test("an answer near the end of the window is not Claude Code's to refuse", async () => {
@@ -772,7 +802,7 @@ Go on`,
 
 test("the check finds whatever is added", async (t) => {
   await toolsUsed(session());
-  const [asked, meant] = [api.asked.at(-1)!, wanted.at(-1)!];
+  const [asked, meant] = [api.asked.at(-1)!, questions.at(-1)!];
   const note = "Today's date is 2026-12-25.";
   const block = text(note);
   const additions: Record<string, (body: Json) => unknown> = {
@@ -808,15 +838,20 @@ test("the check finds whatever is added", async (t) => {
     });
 });
 
+/** What Claude Code asks for its own use. */
+const OTHERS = ["GET /api/claude_code/settings", "GET /api/claude_code/policy_limits", "GET /api/oauth/profile"];
+
 // These come last, to see what all the others did.
 test("in all of this, Claude Code added nothing", async () => {
   assert.ok(api.history.length > 100);
   for (const { by, ...asked } of api.history) {
-    assertOnlyPi({ by, ...asked }, wanted[Number(by.slice(1))]!);
+    assertOnlyPi({ by, ...asked }, questions[Number(by)]!);
     assert.equal(JSON.stringify(asked).match(BAIT), null);
   }
   assert.equal(JSON.stringify(kept).match(BAIT), null);
-  assert.deepEqual(api.others, []);
+  for (const other of api.others) assert.ok(OTHERS.includes(other), other);
+  assert.deepEqual(api.elsewhere, []);
+  assert.deepEqual([...api.logins], [`Bearer ${token}`]);
   assert.deepEqual(await readdir(ran), []);
   assert.deepEqual(await belongings(), untouched);
 });
@@ -841,7 +876,7 @@ test("where Claude Code skips the mod, no more gets in than the README says", as
       assert.match(note.text, environment);
       assert.deepEqual(others, []);
       notes[0].content = [];
-      assertOnlyPi(asked!, wanted.at(-1)!);
+      assertOnlyPi(asked!, questions.at(-1)!);
     });
   assert.deepEqual(await readdir(ran), []);
 });
@@ -849,8 +884,8 @@ test("where Claude Code skips the mod, no more gets in than the README says", as
 test("it would have, as it does without the extension", async () => {
   const { ANTHROPIC_API_KEY, ...inherited } = process.env;
   api.script({ blocks: [text("ok")] });
-  const own = { ANTHROPIC_BASE_URL: `${api.url}/plain`, CLAUDE_CODE_TMPDIR: home };
-  const options = { cwd: temporary, env: { ...inherited, ...env, ...own } };
+  const own = { ...env, ...api.env("plain"), CLAUDE_CODE_TMPDIR: home };
+  const options = { cwd: temporary, env: { ...inherited, ...own } };
   for await (const _ of query({ prompt: "hi", options }));
   const said = JSON.stringify(api.asked);
   const found = new Set(said.match(BAIT));
@@ -862,5 +897,5 @@ test("it would have, as it does without the extension", async () => {
   assert.match(said, /Today's date/);
   assert.match(said, /# Environment/);
   assert.ok((await readdir(ran)).includes("project-mcp"));
-  assert.throws(() => assertOnlyPi(api.asked[0]!, wanted[0]!));
+  assert.throws(() => assertOnlyPi(api.asked[0]!, questions[0]!));
 });

@@ -7,11 +7,19 @@ export type Json = Record<string, any>;
 
 /** Claude Code's own system blocks: where the request comes from, and who asks. */
 const OWN_SYSTEM = [
-  /^x-anthropic-billing-header: cc_version=[\w.]+; cc_entrypoint=sdk-ts;$/,
+  /^x-anthropic-billing-header: cc_version=[\w.]+; cc_entrypoint=sdk-ts;( (cch|cc_prompt_id|cc_turn_origin|cc_prompt_index|cc_turn_index)=[\w-]+;)*$/,
   /^You are a Claude agent, built on Anthropic's Claude Agent SDK\.$/,
 ];
 /** Of the request, not for the model. */
-const OWN_METADATA = ["account_uuid", "cc_entrypoint", "device_id", "session_id"];
+const OWN_METADATA = ["account_uuid", "device_id", "session_id"];
+
+export interface Question {
+  /** What pi-ai asked for. */
+  wanted: Json;
+  /** The signatures of what other models thought. pi-ai leaves that out. Claude
+   *  Code does not: the API drops what the model cannot read. */
+  foreign: string[];
+}
 
 /** Without what may differ: the order of keys, cache marks, and one text or a
  *  list of one. */
@@ -43,8 +51,8 @@ const flat = (request: Json): Json[] =>
 export const effort = ({ messages, output_config }: Json) =>
   messages.findLast(isSystem)?.output_config?.effort ?? output_config?.effort;
 
-/** Without what Claude Code leaves out when it asks again by itself, because the
- *  API called a request invalid. */
+/** Without what Claude Code may leave out when it asks again by itself, because
+ *  the API objected to that. */
 const lessened = ({ messages, tools, output_config, betas, ...rest }: Json) => {
   const { effort, ...format } = output_config ?? {};
   return {
@@ -55,25 +63,26 @@ const lessened = ({ messages, tools, output_config, betas, ...rest }: Json) => {
         ...m,
         content: typeof content === "string" ? content : content.filter((b: Json) => b.type !== "thinking"),
       })),
-    tools: tools?.map(({ eager_input_streaming, ...tool }: Json) => tool),
+    tools,
     output_config: format,
   };
 };
 
-export function assertOnlyPi({ again, headers, body }: Asked, wanted: Json) {
-  if (again) compare(lessened(body), headers, lessened(wanted));
-  else compare(body, headers, wanted);
+export function assertOnlyPi({ again, headers, body }: Asked, { wanted, foreign }: Question) {
+  if (again) compare(lessened(body), headers, lessened(wanted), foreign);
+  else compare(body, headers, wanted, foreign);
 }
 
-function compare(body: Json, headers: Asked["headers"], wanted: Json) {
-  const { system, messages, tools = [], metadata, context_management, output_config, ...sent } = body;
+function compare(body: Json, headers: Asked["headers"], wanted: Json, foreign: string[]) {
+  const { system, messages, tools = [], metadata, context_management, diagnostics, output_config, ...sent } = body;
   const { system: prompt = [], messages: _, tools: offered = [], metadata: given, output_config: output, betas = [], ...asked } = wanted;
 
   const [ours, theirs] = [system.slice(0, OWN_SYSTEM.length), system.slice(OWN_SYSTEM.length)];
   for (const [at, pattern] of OWN_SYSTEM.entries()) assert.match(ours[at]?.text, pattern);
   assert.deepEqual(plain(theirs), plain(prompt));
 
-  const [said, meant] = [flat(body), flat(wanted)];
+  const said = flat(body).filter((b) => b.type !== "thinking" || !foreign.includes(b.signature));
+  const meant = flat(wanted);
   // The extension's, for when it is not the user's turn.
   if (meant.at(-1)?.role !== "user")
     assert.equal(said.pop()?.text, "Continue from where you left off.");
@@ -99,6 +108,12 @@ function compare(body: Json, headers: Asked["headers"], wanted: Json) {
   }
   assert.deepEqual(who, plain(given ?? {}));
 
+  // Which answer came before.
+  if (diagnostics) {
+    const { previous_message_id, ...rest } = diagnostics;
+    assert.match(previous_message_id ?? "", /^[\w-]*$/);
+    assert.deepEqual(rest, {});
+  }
   // It keeps all thinking, as the API does by itself.
   if (context_management)
     assert.deepEqual(context_management, { edits: [{ type: "clear_thinking_20251015", keep: "all" }] });

@@ -26,7 +26,8 @@ Claude 구독으로 pi에서 Claude 모델을 쓰는 provider.
 - Claude Code가 요청과 별도로 `/api/claude_code/settings`와 `/api/claude_code/policy_limits`를 조회한다.
 - 사용자 메시지의 큰 이미지는 Claude Code가 줄이거나 다시 압축한다. tool 결과의 이미지는 base64로 5MB까지만 보낼 수 있다.
 - 이름이 `ToolSearch`인 tool과 내용이 `(no content)`뿐인 답변은 Claude Code가 뺀다.
-- API가 요청을 400으로 거절하면 Claude Code가 thinking이나 effort를 빼고 스스로 다시 보내기도 한다.
+- API가 thinking 서명, beta 헤더, effort를 거부하면 Claude Code가 그 부분을 빼고 스스로 한 번 더 보낸다.
+- 대화 중에 모델을 바꾸면 pi-ai는 이전 모델의 thinking을 빼지만 Claude Code는 함께 보낸다. 새 모델이 읽지 못하는 thinking은 [API가 버리고 요금도 매기지 않는다](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
 - 대화 중간의 system 메시지와 tool 변경, strict tool은 전달하지 못한다. pi-ai가 system prompt 하나와 tool 목록 하나로 합쳐 보낸다.
 
 ## 개발
@@ -37,8 +38,8 @@ npm run typecheck
 npm test
 ```
 
-두 명령은 설치된 pi의 package를 `node_modules`에 연결해 쓴다. 테스트는 실제 Claude Code를 가짜 API에 붙여 돌리므로 구독을 쓰지 않는다. 문서에 없는 동작에도 기대고 있으니, SDK를 올리면 반드시 테스트를 돌린다.
+두 명령은 설치된 pi의 package를 `node_modules`에 연결해 쓴다. 테스트는 실제 Claude Code를 가짜 API에 붙여 가짜 토큰으로 돌리므로 구독을 쓰지 않는다. 인증서를 만드는 데 `openssl`을 쓴다. 문서에 없는 동작에도 기대고 있으니, SDK를 올리면 반드시 테스트를 돌린다.
 
 - `test/only-pi.ts`: 테스트가 보낸 모든 요청을 pi-ai가 만든 요청과 대조한다. 여기에 적힌 것 말고 다른 점이 있으면 실패한다.
 - `test/bait.ts`: Claude Code가 집어갈 만한 설정, 지침, hook, skill, MCP를 홈과 작업 폴더에 심는다. extension 없이 돌리면 실제로 집어가는지도 확인한다.
-- `test/messages-api.ts`: 가짜 API.
+- `test/messages-api.ts`: 가짜 API. API 주소를 바꾸면 Claude Code의 요청도 달라지므로, 주소는 그대로 두고 로컬 프록시가 `api.anthropic.com` 대신 받는다. 밖으로 나가는 길은 없다.

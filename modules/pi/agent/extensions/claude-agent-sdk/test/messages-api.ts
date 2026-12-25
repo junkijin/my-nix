@@ -1,11 +1,19 @@
 // A stand-in for the Messages API. It records what Claude Code asks and answers
-// from a script. Nothing here reaches Anthropic.
+// from a script. Claude Code behaves differently with another address for the
+// API, so it is left to think it reaches the real one, through a proxy that ends
+// here. Nothing gets out.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import { readFileSync } from "node:fs";
+import { createServer as createProxy, type IncomingHttpHeaders } from "node:http";
+import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+
+const HOST = "api.anthropic.com";
 
 export interface Asked {
-  /** The path before the API's own, which tells who asked. */
+  /** Who asked: the name that `env` was made for. */
   by: string;
   /** Whether the API has called an earlier one of theirs invalid. */
   again: boolean;
@@ -69,24 +77,40 @@ function* events({ blocks, stop = "end_turn", model, usage }: Said) {
   yield { type: "message_stop" };
 }
 
-export async function messagesApi() {
+/** A certificate for the API's name, which only those trust that are told to. */
+function certify(directory: string) {
+  const [key, cert] = [join(directory, "key.pem"), join(directory, "cert.pem")];
+  const subject = ["-subj", `/CN=${HOST}`, "-addext", `subjectAltName=DNS:${HOST}`];
+  const files = ["-keyout", key, "-out", cert];
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", ...subject, ...files], { stdio: "ignore" });
+  return { cert, tls: { key: readFileSync(key), cert: readFileSync(cert) } };
+}
+
+/** Keeps its certificate in `directory`. */
+export async function messagesApi(directory: string) {
+  const { cert, tls } = certify(directory);
   const asked: Asked[] = [];
   const history: Asked[] = [];
   const invalid = new Set<string>();
-  const others: string[] = [];
+  const others = new Set<string>();
+  const logins = new Set<string | undefined>();
+  const elsewhere: string[] = [];
+  /** Who is at the other end, by port. */
+  const names = new Map<number | undefined, string>();
   let answer: (asked: Asked, at: number) => Said | Refused | undefined = () => ({
     blocks: [{ type: "text", text: "ok" }],
   });
 
-  const server = createServer(async (request, response) => {
+  const server = createServer(tls, async (request, response) => {
+    logins.add(request.headers.authorization);
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    const by = request.url?.match(/^(.*)\/v1\/messages\?/)?.[1];
-    if (by === undefined) {
-      others.push(`${request.method} ${request.url}`);
+    if (!request.url?.startsWith("/v1/messages?")) {
+      others.add(`${request.method} ${request.url}`);
       response.writeHead(404).end();
       return;
     }
+    const by = names.get(request.socket.remotePort) ?? "";
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const question = { by, again: invalid.has(by), headers: request.headers, body, cut: false };
     history.push(question);
@@ -116,13 +140,37 @@ export async function messagesApi() {
       response.end();
     } else response.destroy();
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const proxy = createProxy((request, response) => {
+    elsewhere.push(request.url ?? "");
+    response.writeHead(403).end();
+  });
+  proxy.on("connect", ({ url, headers, socket }) => {
+    if (url !== `${HOST}:443`) {
+      elsewhere.push(url ?? "");
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return;
+    }
+    const [, login = ""] = headers["proxy-authorization"]?.split(" ") ?? [];
+    names.set(socket.remotePort, Buffer.from(login, "base64").toString().split(":")[0]!);
+    socket.write("HTTP/1.1 200 OK\r\n\r\n");
+    server.emit("connection", socket);
+  });
+  await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+  const { port } = proxy.address() as AddressInfo;
 
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    /** What brings Claude Code here instead of to Anthropic. */
+    env: (by: string) => ({
+      HTTPS_PROXY: `http://${by}:-@127.0.0.1:${port}`,
+      NODE_EXTRA_CA_CERTS: cert,
+    }),
     asked,
     /** All that was ever asked but messages. */
     others,
+    /** All that was ever used as a login. */
+    logins,
+    /** All that was to go to another host. */
+    elsewhere,
     /** All messages that were ever asked for. */
     history,
     /** Empties `asked`, and answers with these in turn, the last one for good. */
@@ -132,7 +180,8 @@ export async function messagesApi() {
     },
     close() {
       server.closeAllConnections();
-      server.close();
+      proxy.closeAllConnections();
+      proxy.close();
     },
   };
 }
