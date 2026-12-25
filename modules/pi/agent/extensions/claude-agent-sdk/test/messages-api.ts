@@ -3,7 +3,7 @@
 // API, so it is left to think it reaches the real one, through a proxy that ends
 // here. Nothing gets out.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer as createProxy, type IncomingHttpHeaders } from "node:http";
 import { createServer } from "node:https";
@@ -26,6 +26,7 @@ export interface Asked {
 export type Block =
   | { type: "text"; text: string }
   | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string }
   | { type: "tool_use"; id: string; name: string; input: object | string };
 
 export interface Said {
@@ -49,9 +50,8 @@ export interface Refused {
 
 const pieces = (text: string) => text.match(/[\s\S]{1,16}/g) ?? [];
 
-function* events({ blocks, stop = "end_turn", model, usage }: Said) {
+function* events(id: string, { blocks, stop = "end_turn", model, usage }: Said) {
   const tokens = { input_tokens: 10, output_tokens: 1, ...usage };
-  const id = `msg_${randomUUID()}`;
   const message = { id, type: "message", role: "assistant", model, content: [] };
   yield { type: "message_start", message: { ...message, stop_reason: null, usage: tokens } };
   for (const [index, block] of blocks.entries()) {
@@ -64,6 +64,8 @@ function* events({ blocks, stop = "end_turn", model, usage }: Said) {
       yield start({ type: "thinking", thinking: "", signature: "" });
       yield delta({ type: "thinking_delta", thinking: block.thinking });
       yield delta({ type: "signature_delta", signature: block.signature });
+    } else if (block.type === "redacted_thinking") {
+      yield start(block);
     } else {
       const { id, name, input } = block;
       yield start({ type: "tool_use", id, name, input: {} });
@@ -95,12 +97,11 @@ export async function messagesApi(directory: string) {
   const others = new Set<string>();
   const logins = new Set<string | undefined>();
   const elsewhere: string[] = [];
+  const answers = new Set<string>();
   /** Who is at the other end, by port. */
   const names = new Map<number | undefined, string>();
   let managed: object | undefined;
-  let answer: (asked: Asked, at: number) => Said | Refused | undefined = () => ({
-    blocks: [{ type: "text", text: "ok" }],
-  });
+  let answer: (asked: Asked, at: number) => Said | Refused | undefined;
 
   const server = createServer(tls, async (request, response) => {
     logins.add(request.headers.authorization);
@@ -134,7 +135,9 @@ export async function messagesApi(directory: string) {
     response.writeHead(200, { "content-type": "text/event-stream" });
     const send = (event: { type: string }) =>
       response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-    const all = [...events({ model: body.model, ...said })];
+    const id = `msg_01${randomBytes(11).toString("hex")}`;
+    answers.add(id);
+    const all = [...events(id, { model: body.model, ...said })];
     for (const event of all.slice(0, said.breaksAfter)) {
       if (response.destroyed) return;
       send(event);
@@ -179,13 +182,19 @@ export async function messagesApi(directory: string) {
     elsewhere,
     /** All messages that were ever asked for. */
     history,
+    /** The ids of all answers. */
+    answers,
     /** Empties `asked`, and answers with these in turn, the last one for good. */
     script(...said: (Said | Refused | undefined)[]) {
+      this.reply((_, at) => said[Math.min(at, said.length - 1)]);
+    },
+    /** Empties `asked`, and answers each as it is asked. */
+    reply(to: typeof answer) {
       asked.length = 0;
-      answer = (_, at) => said[Math.min(at, said.length - 1)];
+      answer = to;
     },
     /** Has the organization manage the settings of whoever asks from now on. */
-    manage(settings: object) {
+    manage(settings: object | undefined) {
       managed = settings;
     },
     close() {
