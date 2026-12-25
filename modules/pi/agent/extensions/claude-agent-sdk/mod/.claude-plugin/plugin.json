@@ -1,0 +1,5 @@
+{
+  "name": "pi-only",
+  "version": "1.0.0",
+  "description": "Keeps what Claude Code would tell the model on its own out of the conversation."
+}

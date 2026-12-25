@@ -1,8 +1,9 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type { StreamOptions } from "@earendil-works/pi-ai";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Message, Recorded } from "./conversation.ts";
 
 interface CacheMark {
@@ -31,11 +32,10 @@ interface Effort {
   effort?: string;
 }
 
-/** What Claude Code would do besides passing a request on. All of it is off. */
+/** What Claude Code would do besides passing a request on. All of it is off, here
+ *  or by the mod. */
 const SWITCHES: Record<string, string> = {
-  // Adding to the prompt. The first two are not documented.
-  CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1",
-  CLAUDE_CODE_DISABLE_CURRENT_DATE: "1",
+  // Adding to the prompt.
   // Without this it also tells the model of the budget in `queryOptions`.
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -60,8 +60,6 @@ const SWITCHES: Record<string, string> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
   DISABLE_GROWTHBOOK: "1",
-  // Everything a user or a project can add.
-  CLAUDE_CODE_SAFE_MODE: "1",
   // Features that need tools which are not there.
   CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
   CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
@@ -76,7 +74,7 @@ const SWITCHES: Record<string, string> = {
   CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
 };
 
-/** Its built-in plugins stay on in safe mode, and have no other switch. */
+/** Its built-in plugins, which have no other switch. */
 const PLUGINS = [
   "agents-md",
   "flag",
@@ -86,6 +84,14 @@ const PLUGINS = [
   "telemetry",
   "verbs",
 ];
+
+/** Keeps from the model what no documented setting does. Claude Code skips a mod
+ *  whose files are links, as in a home that Nix made, and says so only in its
+ *  debug log. This is where they really are, and throws if the mod is not there. */
+const MOD = resolve(
+  realpathSync(new URL("../mod/hooks/register.js", import.meta.url)),
+  "../..",
+);
 
 /** Set where pi was started, these could change the request, or have something
  *  other than the subscription pay for it. */
@@ -185,14 +191,11 @@ export async function isolate(env: Env, recorded?: Recorded) {
   };
 }
 
-/** The device and the account that requests carry. Not the person: Claude Code
- *  tells the model an email address it finds here. */
+/** The device and the account that requests carry. */
 async function identity(file: string) {
   try {
     const { userID, machineID, oauthAccount } = JSON.parse(await readFile(file, "utf8"));
-    if (!oauthAccount) return { userID, machineID };
-    const { emailAddress, displayName, fullName, organizationName, ...account } = oauthAccount;
-    return { userID, machineID, oauthAccount: account };
+    return { userID, machineID, oauthAccount };
   } catch {
     return {};
   }
@@ -256,12 +259,14 @@ export async function queryOptions(request: ApiRequest): Promise<cc.Options> {
     permissionMode: "dontAsk",
 
     tools: [],
+    // Safe mode and `disableAllHooks` would stop the mod, too. What they keep out
+    // is not there: `isolate` leaves nothing of a user or a project to find.
     settingSources: [],
+    plugins: [{ type: "local", path: MOD }],
     strictMcpConfig: true,
     verbatimPrompts: true,
     extraArgs: { "disable-slash-commands": null },
     settings: {
-      disableAllHooks: true, // Not the one above.
       switchModelsOnFlag: false,
       enabledPlugins: Object.fromEntries(
         PLUGINS.map((name) => [`cc-plugin-${name}@builtin`, false]),

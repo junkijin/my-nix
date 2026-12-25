@@ -5,6 +5,10 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface Asked {
+  /** The path before the API's own, which tells who asked. */
+  by: string;
+  /** Whether the API has called an earlier one of theirs invalid. */
+  again: boolean;
   headers: IncomingHttpHeaders;
   body: any;
   /** Whether Claude Code hung up before the end. */
@@ -67,6 +71,8 @@ function* events({ blocks, stop = "end_turn", model, usage }: Said) {
 
 export async function messagesApi() {
   const asked: Asked[] = [];
+  const history: Asked[] = [];
+  const invalid = new Set<string>();
   const others: string[] = [];
   let answer: (asked: Asked, at: number) => Said | Refused | undefined = () => ({
     blocks: [{ type: "text", text: "ok" }],
@@ -75,19 +81,22 @@ export async function messagesApi() {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    if (!request.url?.startsWith("/v1/messages?")) {
+    const by = request.url?.match(/^(.*)\/v1\/messages\?/)?.[1];
+    if (by === undefined) {
       others.push(`${request.method} ${request.url}`);
       response.writeHead(404).end();
       return;
     }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    const question: Asked = { headers: request.headers, body, cut: false };
+    const question = { by, again: invalid.has(by), headers: request.headers, body, cut: false };
+    history.push(question);
     const at = asked.push(question) - 1;
     response.on("close", () => (question.cut = !response.writableEnded));
     const said = answer(question, at);
     if (!said) return;
     if ("status" in said) {
       const { status, type, message, headers } = said;
+      if (status === 400) invalid.add(by);
       response.writeHead(status, { "content-type": "application/json", ...headers });
       response.end(JSON.stringify({ type: "error", error: { type, message } }));
       return;
@@ -112,11 +121,13 @@ export async function messagesApi() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     asked,
+    /** All that was ever asked but messages. */
     others,
-    /** Forgets what was asked, and answers with these in turn, the last one for good. */
+    /** All messages that were ever asked for. */
+    history,
+    /** Empties `asked`, and answers with these in turn, the last one for good. */
     script(...said: (Said | Refused | undefined)[]) {
       asked.length = 0;
-      others.length = 0;
       answer = (_, at) => said[Math.min(at, said.length - 1)];
     },
     close() {
