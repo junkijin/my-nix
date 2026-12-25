@@ -12,7 +12,7 @@ export default (pi: ExtensionAPI) =>
     if (started || !model || !text.trim() || pi.getSessionName()) return;
     const content = `<request>${text.slice(0, 4000)}</request>`;
     const messages = [{ role: "user" as const, content, timestamp: Date.now() }];
-    modelRegistry.complete(model, { systemPrompt, messages }, { cacheRetention: "none" }).then((r) => {
+    modelRegistry.complete(model, { systemPrompt, messages }, { cacheRetention: "none", effort: "low" }).then((r) => {
       const [line = ""] = contentText(r.content).replace(/<\/?title>/g, "").trim().split("\n");
       const title = line.replace(/^[\s"'`“”‘’]+|[\s"'`“”‘’.。]+$/g, "").slice(0, 80);
       if (title && !pi.getSessionName()) pi.setSessionName(title);
