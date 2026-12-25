@@ -36,6 +36,9 @@ interface Effort {
  *  or by the mod. */
 const SWITCHES: Record<string, string> = {
   // Adding to the prompt.
+  // The first two are not documented. The mod does the same, where it runs.
+  CLAUDE_CODE_DISABLE_CURRENT_DATE: "1",
+  CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1",
   // Without this it also tells the model of the budget in `queryOptions`.
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",

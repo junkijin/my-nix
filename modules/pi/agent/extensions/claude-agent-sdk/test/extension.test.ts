@@ -912,7 +912,6 @@ test("in all of this, Claude Code added nothing", async () => {
 test("where Claude Code skips the mod, no more gets in than the README says", async () => {
   const reminder = "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n";
   const email = `${reminder}# userEmail\nThe user's email address is ${account.emailAddress}. `;
-  const environment = /^# Environment\nYou have been [^\n]*\n( - [^\n]*\n)+\nYou are powered by [^\n]*\n\nToday's date is [\d-]+\.$/;
   api.manage({ cleanupPeriodDays: 20 });
   api.script({ blocks: [text("ok")] });
   await session().stream([user("hi")]).result();
@@ -921,12 +920,6 @@ test("where Claude Code skips the mod, no more gets in than the README says", as
   const [added] = messages[0].content.splice(0, 1);
   assert.ok(added.text.startsWith(email), added.text);
   assert.equal(added.text.match(/^# /gm).length, 1);
-  const notes = messages.filter((m: Json) => m.role === "system" && m.content.length);
-  assert.equal(notes.length, 1);
-  const [note, ...others] = plain(notes[0]).content;
-  assert.match(note.text, environment);
-  assert.deepEqual(others, []);
-  notes[0].content = [];
   assertOnlyPi(asked!, questions.at(-1)!);
   assert.deepEqual(await readdir(ran), []);
 });

@@ -13,7 +13,7 @@ Claude 구독으로 pi에서 Claude 모델을 쓰는 provider.
 - `src/claude-code.ts`: 요청 하나를 Claude Code로 보내고, 응답을 API 형식으로 돌려준다.
 - `src/settings.ts`: 요청을 Claude Code의 설정으로 옮기고, 다른 기능은 끈다.
 - `src/conversation.ts`: 대화에서 Claude Code가 이미 기록한 부분을 찾는다.
-- `mod/`: Claude Code가 계정의 이메일 주소, 날짜, 실행 환경을 모델에게 알리지 않게 하는 [mod](https://code.claude.com/docs/en/plugins/mods/overview). 로드되지 않으면 경고 없이 다시 들어가므로, 테스트로 확인한다.
+- `mod/`: Claude Code가 계정의 이메일 주소, 날짜, 실행 환경을 모델에게 알리지 않게 하는 [mod](https://code.claude.com/docs/en/plugins/mods/overview). 로드되지 않으면 이메일 주소가 경고 없이 다시 들어가므로, 테스트로 확인한다.
 
 답변마다 Claude Code가 남긴 기록을 pi session에 `claude-agent-sdk.answer`로 저장하고, 다음 요청은 거기서 이어 간다. 맞는 기록이 없으면 pi의 대화를 처음부터 다시 넣는다.
 
@@ -22,7 +22,7 @@ Claude 구독으로 pi에서 Claude 모델을 쓰는 provider.
 ## 한계
 
 - Claude Code의 billing header와 "You are a Claude agent…" system block은 끌 수 없다.
-- 조직이 managed settings를 내려보내면 Claude Code의 내장 mod(`sec-default`)가 `mod/`를 건너뛰어, 이메일 주소, 날짜, 실행 환경이 모델에게 전달된다.
+- 조직이 managed settings를 내려보내면 Claude Code의 내장 mod(`sec-default`)가 `mod/`를 건너뛰어, 이메일 주소가 모델에게 전달된다. 날짜와 실행 환경은 문서에 없는 환경 변수로도 꺼 두어 전달되지 않는다.
 - 요청의 `account_uuid`는 넣은 token의 계정이 아니라 `~/.claude.json`에 있는 계정의 것이다.
 - Claude Code가 요청과 별도로 `/api/claude_code/settings`와 `/api/claude_code/policy_limits`를 조회한다.
 - 사용자 메시지의 큰 이미지는 Claude Code가 줄이거나 다시 압축한다. tool 결과의 이미지는 base64로 5MB까지만 보낼 수 있다.
