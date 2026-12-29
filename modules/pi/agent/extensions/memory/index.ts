@@ -1,15 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { basename, join } from "node:path";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const prompt = readFileSync(new URL("prompt.md", import.meta.url), "utf8").trim();
 // The shortest wording that passed evals on every enabled model. Small edits broke it, so test any change.
 const prunePrompt = readFileSync(new URL("prune.md", import.meta.url), "utf8").trim();
 
-// Pi keeps one session directory per project, and none with --no-session.
+// Memory is off with --no-session, where pi has no session directory.
+// The name comes from the cwd: a custom session directory can be shared by projects, or be "..".
 function memoryDir({ sessionManager }: ExtensionContext) {
-  const sessionDir = sessionManager.getSessionDir();
-  return sessionDir ? join(sessionDir, "memory") : undefined;
+  if (!sessionManager.getSessionDir()) return undefined;
+  const defaultSessionDir = SessionManager.create(sessionManager.getCwd()).getSessionDir();
+  return join(getAgentDir(), "memories", basename(defaultSessionDir));
 }
 
 function load(dir: string) {
