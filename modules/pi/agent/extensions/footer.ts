@@ -2,6 +2,13 @@ import * as Pi from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth as fit, visibleWidth } from "@earendil-works/pi-tui";
 import { basename } from "node:path";
 
+function latestAnswer({ sessionManager }: Pi.ExtensionContext) {
+  for (const entry of sessionManager.getBranch().toReversed()) {
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    if (!["error", "aborted"].includes(entry.message.stopReason)) return entry.message;
+  }
+}
+
 export default (pi: Pi.ExtensionAPI) =>
   pi.on("session_start", (_, ctx) =>
     // The project is named as in Pi's terminal title.
@@ -14,7 +21,10 @@ export default (pi: Pi.ExtensionAPI) =>
 
         const m = ctx.model;
         const model = m ? `${m.provider}/${m.id}` : "model not selected";
-        const label = `${model} (${pi.getThinkingLevel()})`;
+        // A virtual model has a physical one answer, and pi's own footer names the latest, too.
+        const answer = m?.api === "pi-virtual" ? latestAnswer(ctx) : undefined;
+        const routed = answer ? ` → ${answer.provider}/${answer.model} (${answer.thinkingLevel ?? "off"})` : "";
+        const label = `${model} (${pi.getThinkingLevel()})${routed}`;
         // The project keeps its width; the model gives way, losing its start first.
         const left = fit(dim(project), w, dim("..."));
         const room = Math.max(0, w - visibleWidth(left) - 1);
