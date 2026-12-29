@@ -32,6 +32,8 @@ export type Block =
 export interface Said {
   blocks: Block[];
   stop?: string;
+  /** Why the API refused, if that is how it stopped. */
+  refusal?: { category: string; explanation: string };
   model?: string;
   usage?: object;
   /** Between events, in milliseconds. */
@@ -50,7 +52,7 @@ export interface Refused {
 
 const pieces = (text: string) => text.match(/[\s\S]{1,16}/g) ?? [];
 
-function* events(id: string, { blocks, stop = "end_turn", model, usage }: Said) {
+function* events(id: string, { blocks, stop = "end_turn", refusal, model, usage }: Said) {
   const tokens = { input_tokens: 10, output_tokens: 1, ...usage };
   const message = { id, type: "message", role: "assistant", model, content: [] };
   yield { type: "message_start", message: { ...message, stop_reason: null, usage: tokens } };
@@ -74,7 +76,8 @@ function* events(id: string, { blocks, stop = "end_turn", model, usage }: Said) 
     }
     yield { type: "content_block_stop", index };
   }
-  const end = { stop_reason: stop, stop_sequence: null };
+  const stop_details = refusal ? { type: "refusal", ...refusal } : null;
+  const end = { stop_reason: stop, stop_sequence: null, stop_details };
   yield { type: "message_delta", delta: end, usage: { output_tokens: 20, ...usage } };
   yield { type: "message_stop" };
 }

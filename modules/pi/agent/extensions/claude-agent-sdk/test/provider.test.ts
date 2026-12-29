@@ -47,6 +47,26 @@ scenario("answers arrive as the API gave them", async (t) => {
     }, { within: t });
 });
 
+scenario("a refusal says why, and pi does not ask again", async (t) => {
+  const explanation = "This request was blocked under Anthropic's Usage Policy.";
+  const refusal = { category: "cyber", explanation };
+  const unexplained = "The model refused to complete the request";
+  const cases: Record<string, { said: Said; errorMessage: string }> = {
+    "before the answer": { said: { blocks: [], refusal }, errorMessage: explanation },
+    "during the answer": { said: { blocks: [text("I")], refusal }, errorMessage: explanation },
+    "during a thought": { said: { blocks: [thought(0)], refusal }, errorMessage: explanation },
+    "without a reason": { said: { blocks: [] }, errorMessage: unexplained },
+  };
+  const pi = await start();
+  for (const [name, { said, errorMessage }] of Object.entries(cases))
+    await scenario(name, async () => {
+      api.script({ ...said, stop: "refusal" }, says("AGAIN"));
+      const answer = await pi.prompt(name);
+      assert.deepEqual([answer.stopReason, answer.errorMessage], ["error", errorMessage]);
+      assert.equal(api.asked.length, 1);
+    }, { within: t });
+});
+
 scenario("a fallback of pi's catalog answers under its own name and price", async () => {
   const pi = await start();
   const model = pi.models.getModels(PROVIDER).find(({ compat }) => (compat as Json)?.allowedFallbackModels)!;

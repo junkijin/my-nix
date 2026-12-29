@@ -101,6 +101,19 @@ const errorEvent = ({ type, message }: Failure) => ({
 
 const refusal = (failure: Failure) => Response.json(errorEvent(failure), failure);
 
+/** How the API ends an answer that the model refuses to give. */
+const refusedEvent = (refused: cc.SDKModelRefusalNoFallbackMessage) => ({
+  type: "message_delta",
+  delta: {
+    stop_reason: "refusal",
+    stop_details: {
+      type: "refusal",
+      category: refused.api_refusal_category ?? null,
+      explanation: refused.api_refusal_explanation ?? null,
+    },
+  },
+});
+
 /** The answer the way the API gives it. */
 class Answer {
   private static encoder = new TextEncoder();
@@ -117,7 +130,11 @@ class Answer {
     this.response.resolve(new Response(body, { headers }));
   }
 
-  send(event: cc.SDKPartialAssistantMessage["event"] | ReturnType<typeof errorEvent>) {
+  send(
+    event:
+      | cc.SDKPartialAssistantMessage["event"]
+      | ReturnType<typeof errorEvent | typeof refusedEvent>,
+  ) {
     const text = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
     this.body?.enqueue(Answer.encoder.encode(text));
   }
@@ -219,6 +236,9 @@ async function relay(question: Question, answer: Answer) {
         }
         // Claude Code also ends a stream that broke off, and only then says so.
         if (event.type !== "message_stop") answer.send(event);
+      } else if (message.type === "system" && message.subtype === "model_refusal_no_fallback") {
+        // Claude Code takes the stop reason out of the stream, and says this instead.
+        answer.send(refusedEvent(message));
       } else if (message.type === "assistant") {
         error = message.error;
         if (!answer.begun || error) continue;
