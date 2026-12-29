@@ -7,7 +7,9 @@ const systemPrompt = readFileSync(new URL("prompt.md", import.meta.url), "utf8")
 
 // Input comes before "/skill:name text" expands and before the prompt is stored.
 export default (pi: ExtensionAPI) =>
-  pi.on("input", ({ text }, { model, modelRegistry, sessionManager }) => {
+  pi.on("input", ({ text }, { hasUI, model, modelRegistry, sessionManager }) => {
+    // With --no-session and without a UI, as subagents run, nobody would see the title.
+    if (!hasUI && !sessionManager.getSessionFile()) return;
     const started = sessionManager.getBranch().some((e) => e.type === "message" && e.message.role === "user");
     if (started || !model || !text.trim() || pi.getSessionName()) return;
     const content = `<request>${text.slice(0, 4000)}</request>`;
