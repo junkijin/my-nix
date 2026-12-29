@@ -24,14 +24,16 @@ function collect(ctx: Pi.ExtensionContext) {
   const kernel = `${os.type()} ${os.release()}`;
   const macOS = firstLine("sw_vers", "-productVersion");
   const host = `Operating system: ${macOS ? `macOS ${macOS} (${kernel}, ` : `${kernel} (`}${os.arch()})`;
-  const lines = [host, shell("Bash tool shell", bash), shell(userLabel, user)];
-  return lines.filter(Boolean).join("\n");
+  return { host, bash: shell("Bash tool shell", bash), user: shell(userLabel, user) };
 }
 
 export default (pi: Pi.ExtensionAPI) => {
   // Pi rebuilds the sections every run, and a section that changes makes it send a prompt patch.
-  let cached: string | undefined;
-  pi.on("before_agent_start", (event, ctx) => {
-    event.systemPromptOptions.sections.environment = cached ??= collect(ctx);
+  let cached: ReturnType<typeof collect> | undefined;
+  pi.on("before_agent_start", ({ systemPromptOptions: { sections, selectedTools } }, ctx) => {
+    const { host, bash, user } = (cached ??= collect(ctx));
+    // --tools and the defaultTools setting can leave bash out.
+    const lines = [host, selectedTools.includes("bash") && bash, user];
+    sections.environment = lines.filter(Boolean).join("\n");
   });
 };
