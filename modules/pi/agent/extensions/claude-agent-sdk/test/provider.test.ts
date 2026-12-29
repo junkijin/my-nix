@@ -184,6 +184,9 @@ scenario("pi quits at once, and nothing is left behind", async () => {
   await pi.quit();
   assert.ok(performance.now() - since < 1000);
   assert.deepEqual(await readdir(temporary), before);
+  // pi's own are in `sessions`.
+  const records = (await readdir(home, { recursive: true })).filter((name) => name.endsWith(".jsonl"));
+  assert.deepEqual(records.filter((name) => !name.startsWith("sessions")), []);
   // Where Claude Code keeps temporary files unless told otherwise.
   const elsewhere = await readdir(`/tmp/claude-${process.getuid?.()}`).catch(() => []);
   assert.deepEqual(elsewhere.filter((name) => name.includes("claude-agent-sdk-test")), []);

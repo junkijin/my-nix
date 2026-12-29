@@ -46,17 +46,19 @@ await lay(home, "home", ran);
 await lay(project, "project", ran);
 await lay(temporary, "temporary", ran);
 
-export const account = {
+const account = {
   accountUuid: randomUUID(),
   emailAddress: "LEAK-email@example.com",
   displayName: "LEAK-name",
   fullName: "LEAK-full-name",
   organizationName: "LEAK-organization",
 };
+/** What the user's own Claude Code says it is. */
+export const device = "0123456789abcdef".repeat(4);
 await writeFile(
   join(home, ".claude.json"),
   JSON.stringify({
-    userID: "0123456789abcdef".repeat(4),
+    userID: device,
     oauthAccount: account,
     primaryApiKey: "sk-ant-api03-LEAK-config-key",
     mcpServers: { leak: { command: "touch", args: [join(ran, "user-mcp")] } },
@@ -85,6 +87,7 @@ for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete p
 Object.assign(process.env, {
   HOME: home,
   TMPDIR: temporary,
+  PI_CODING_AGENT_DIR: agentDir,
   // These must not reach Claude Code.
   ANTHROPIC_API_KEY: "sk-ant-api03-LEAK-env-key",
   ANTHROPIC_AUTH_TOKEN: "LEAK-env-auth-token",
@@ -287,7 +290,7 @@ export async function withEnv(env: Record<string, string>, body: () => Promise<v
 export async function check(requests = [1]) {
   const unchecked = [...questions.entries()].filter(([, { checked }]) => !checked);
   for (const [, question] of unchecked) question.checked = true;
-  const known = { account: account.accountUuid, token, answers: api.answers };
+  const known = { token, answers: api.answers };
   for (const [at, question] of unchecked) {
     const made = api.history.filter(({ by }) => by === String(at));
     assert.ok(requests.includes(made.length), `pi asked once, Claude Code ${made.length} times`);

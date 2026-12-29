@@ -14,12 +14,12 @@ import { BAIT, lay } from "./bait.ts";
 import type { Asked, Said } from "./messages-api.ts";
 import { assertOnlyPi, conversation, type Json, plain } from "./only-pi.ts";
 import {
-  account,
   api,
   assertNothingElse,
   call,
   calls,
   check,
+  device,
   home,
   login,
   noted,
@@ -671,36 +671,36 @@ scenario("a login and a configuration elsewhere", async (t) => {
     }), { within: t });
 });
 
-// This one looks at what all the others did.
-test("nothing else was sent, run or changed", async () => {
-  assert.ok(api.history.length > 200);
-  await assertNothingElse();
-});
-
-// The one thing known to get through.
 scenario("an organization manages Claude Code's settings", async () => {
   api.manage({ cleanupPeriodDays: 20 });
   const pi = await start();
   await pi.prompt("hi");
   await pi.prompt("Go on");
   api.manage(undefined);
-  const reminder = "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n";
-  const email = `${reminder}# userEmail\nThe user's email address is ${account.emailAddress}. `;
-  for (const { body } of api.asked) {
-    const contents = body.messages.map(({ content }: Json) => content).filter(Array.isArray);
-    const [added] = contents.flatMap((content: Json[]) => {
-      const at = content.findIndex(({ text }) => text?.startsWith(email));
-      return at < 0 ? [] : content.splice(at, 1);
-    });
-    assert.equal(added.text.match(/^# /gm).length, 1);
+});
+
+scenario("all comes from one device, which is not the user's", async () => {
+  for (const words of ["One", "Two"]) {
+    const pi = await start();
+    await pi.prompt(words);
+    await pi.quit();
   }
+  const devices = new Set(api.asked.map(({ body }) => JSON.parse(body.metadata.user_id).device_id));
+  assert.equal(devices.size, 1);
+  assert.ok(!devices.has(device));
+});
+
+// This one looks at what all the others did.
+test("nothing else was sent, run or changed", async () => {
+  assert.ok(api.history.length > 200);
+  await assertNothingElse();
 });
 
 test("the check finds whatever is added", async (t) => {
   await start().then(talk);
   const asked = api.asked.at(-1)!;
   const meant = await questions.at(-1)!.wanted;
-  const known = { account: account.accountUuid, token, answers: api.answers };
+  const known = { token, answers: api.answers };
   const note = "Today's date is 2026-12-25.";
   const block = text(note);
   const result = ({ messages }: Json) =>

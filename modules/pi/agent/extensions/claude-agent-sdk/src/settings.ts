@@ -1,9 +1,10 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type { StreamOptions } from "@earendil-works/pi-ai";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import type { Message, Recorded } from "./conversation.ts";
 
 interface CacheMark {
@@ -100,8 +101,7 @@ const MOD = resolve(
  *  than the given token pay for it. */
 const CLAUDE_CODE_VARS =
   /^(ANTHROPIC|API|BASH|CLAUDE|DISABLE|ENABLE|FALLBACK|FORCE|MAX|MCP|OTEL)_|^(CLAUDECODE|TRACEPARENT)$/;
-const CONFIG_AND_NETWORK_VARS =
-  /^CLAUDE_(CONFIG_DIR|CODE_(CERT_STORE|CLIENT_\w+|PROXY_\w+))$/;
+const NETWORK_VARS = /^CLAUDE_CODE_(CERT_STORE|CLIENT_\w+|PROXY_\w+)$/;
 
 /** Headers that say who is asking stay Claude Code's. */
 const RESERVED_HEADERS =
@@ -139,7 +139,7 @@ export function environment(
   options: StreamOptions,
 ): Env {
   const inherited = Object.entries({ ...process.env, ...options.env }).filter(
-    ([name]) => !CLAUDE_CODE_VARS.test(name) || CONFIG_AND_NETWORK_VARS.test(name),
+    ([name]) => !CLAUDE_CODE_VARS.test(name) || NETWORK_VARS.test(name),
   );
   const cache = cacheMark(request);
   const custom = Object.entries(options.headers ?? {}).filter(
@@ -166,19 +166,18 @@ export function environment(
   };
 }
 
-/** A working directory and a configuration of Claude Code with nothing in them
- *  but the recorded session and a copy of the user's `.claude.json`. It is copied
- *  whole, because nobody says what of it Claude Code needs. */
+/** An empty working directory, and a configuration of Claude Code that has nothing
+ *  of the user's. All requests share it, so that they come from one device. What
+ *  Claude Code records is apart for each, as two can go on from one session. */
 export async function isolate(env: Env, recorded?: Recorded) {
-  const { CLAUDE_CONFIG_DIR: config } = env;
   const cwd = await mkdtemp(join(tmpdir(), "pi-claude-"));
-  const own = join(cwd, "config");
-  const project = "pi";
-  await mkdir(join(own, "projects", project), { recursive: true });
-  const state = await stateOf(config ?? homedir());
-  await writeFile(join(own, ".claude.json"), JSON.stringify(state));
+  // `--agent-dir` is not known yet when this file is loaded.
+  const config = join(getAgentDir(), "claude-agent-sdk");
+  const project = basename(cwd);
+  const records = join(config, "projects", project);
+  await mkdir(records, { recursive: true });
   if (recorded) {
-    const file = join(own, "projects", project, `${recorded.session}.jsonl`);
+    const file = join(records, `${recorded.session}.jsonl`);
     const lines = recorded.entries.map((entry) => `${JSON.stringify(entry)}\n`);
     await writeFile(file, lines.join(""));
   }
@@ -188,23 +187,14 @@ export async function isolate(env: Env, recorded?: Recorded) {
       ...env,
       CLAUDE_CODE_PROJECT_DIR_NAME: project,
       CLAUDE_CODE_TMPDIR: cwd,
-      CLAUDE_CONFIG_DIR: own,
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: own,
+      CLAUDE_CONFIG_DIR: config,
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: config,
     },
-    remove: () => rm(cwd, { recursive: true, force: true, maxRetries: 5 }),
+    remove: async () => {
+      const options = { recursive: true, force: true, maxRetries: 5 };
+      await Promise.all([rm(cwd, options), rm(records, options)]);
+    },
   };
-}
-
-/** What `.claude.json` holds, but for a key that Claude Code would use besides the
- *  token. */
-async function stateOf(directory: string) {
-  try {
-    const file = await readFile(join(directory, ".claude.json"), "utf8");
-    const { primaryApiKey, ...state } = JSON.parse(file);
-    return state;
-  } catch {
-    return {};
-  }
 }
 
 /** The SDK's own tool helper wants Zod, and the round trip through it flattens
@@ -266,8 +256,7 @@ export async function queryOptions(request: ApiRequest): Promise<cc.Options> {
 
     tools: [],
     // Safe mode and `disableAllHooks` would stop the mod, too. What they keep out
-    // is not there: `isolate` leaves nothing of a user or a project to find but
-    // `.claude.json`, and `strictMcpConfig` the servers in that.
+    // is not there: `isolate` leaves nothing of a user or a project to find.
     settingSources: [],
     plugins: [{ type: "local", path: MOD }],
     strictMcpConfig: true,

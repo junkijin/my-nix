@@ -16,8 +16,6 @@ export interface Wanted {
 }
 
 export interface Known {
-  /** The user's account at Claude. */
-  account: string;
   /** What pi signs in with. */
   token: string;
   /** The ids of all answers so far. */
@@ -151,7 +149,7 @@ export function assertOnlyPi(asked: Asked, wanted: Wanted, known: Known) {
   }
 }
 
-function assertBody(body: Json, { body: wanted, foreign }: Wanted, { account, answers }: Known) {
+function assertBody(body: Json, { body: wanted, foreign }: Wanted, { answers }: Known) {
   const { system, messages, tools = [], metadata, context_management, diagnostics, output_config, ...sent } = body;
   const { system: prompt = [], messages: _, tools: offered = [], metadata: given, output_config: output, ...asked } = wanted;
 
@@ -198,7 +196,7 @@ function assertBody(body: Json, { body: wanted, foreign }: Wanted, { account, an
   const { device_id, account_uuid, session_id, ...who } = JSON.parse(metadata.user_id);
   assert.match(device_id, /^[0-9a-f]{64}$/);
   assert.match(session_id, UUID);
-  assert.ok(["", account].includes(account_uuid), account_uuid);
+  assert.equal(account_uuid, "");
   assert.deepEqual([who, Object.keys(metadata)], [plain(given ?? {}), ["user_id"]]);
 
   // Which answer came before. One that Claude Code was only told of has an id that
