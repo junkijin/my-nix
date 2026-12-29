@@ -39,10 +39,12 @@ async function ask(pi: Pi.ExtensionAPI, args: string, ctx: Pi.ExtensionCommandCo
     (async () => {
       for await (const event of stream) answer.updateContent("partial" in event ? event.partial : await stream.result());
       loader.setIndicator({ frames: [] });
-      // For the totals of /session.
       const message = await stream.result();
-      if (message.usage.totalTokens) pi.appendUsage({ kind: "qna", ...message });
-    })().catch(() => {}); // `pi` throws once the session is replaced.
+      try {
+        // For the totals of /session.
+        if (message.usage.totalTokens) pi.appendUsage({ kind: "qna", ...message });
+      } catch {} // `pi` throws once the session is replaced.
+    })();
     loader.onAbort = done;
     const hint = new Text(Pi.keyHint("tui.select.cancel", "close"), 1, 1);
     return Object.assign(new Container(), {
