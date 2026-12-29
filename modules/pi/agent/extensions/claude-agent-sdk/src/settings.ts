@@ -1,10 +1,9 @@
 import type * as cc from "@anthropic-ai/claude-agent-sdk";
 import type { StreamOptions } from "@earendil-works/pi-ai";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import type { Message, Recorded } from "./conversation.ts";
 
 interface CacheMark {
@@ -33,11 +32,9 @@ interface Effort {
   effort?: string;
 }
 
-/** What Claude Code would do besides passing a request on. All of it is off, here
- *  or by the mod. */
+/** What Claude Code would do besides passing a request on. All of it is off. */
 const SWITCHES: Record<string, string> = {
-  // Adding to the prompt.
-  // The first two are not documented. The mod does the same, where it runs.
+  // Adding to the prompt. The first two are not documented.
   CLAUDE_CODE_DISABLE_CURRENT_DATE: "1",
   CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1",
   // Without this it also tells the model of the budget in `queryOptions`.
@@ -88,14 +85,6 @@ const PLUGINS = [
   "telemetry",
   "verbs",
 ];
-
-/** Keeps from the model what no documented setting does. Claude Code skips a mod
- *  whose files are links, as in a home that Nix made, and says so only in its
- *  debug log. This is where they really are, and throws if the mod is not there. */
-const MOD = resolve(
-  realpathSync(new URL("../mod/hooks/register.js", import.meta.url)),
-  "../..",
-);
 
 /** From the environment, these could change the request, or have something other
  *  than the given token pay for it. */
@@ -167,8 +156,10 @@ export function environment(
 }
 
 /** An empty working directory, and a configuration of Claude Code that has nothing
- *  of the user's. All requests share it, so that they come from one device. What
- *  Claude Code records is apart for each, as two can go on from one session. */
+ *  of the user's. If it had the account, Claude Code would tell the model the email
+ *  address, which no setting turns off. All requests share it, so that they come
+ *  from one device. What Claude Code records is apart for each, as two can go on
+ *  from one session. */
 export async function isolate(env: Env, recorded?: Recorded) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-claude-"));
   // `--agent-dir` is not known yet when this file is loaded.
@@ -255,10 +246,8 @@ export async function queryOptions(request: ApiRequest): Promise<cc.Options> {
     permissionMode: "dontAsk",
 
     tools: [],
-    // Safe mode and `disableAllHooks` would stop the mod, too. What they keep out
-    // is not there: `isolate` leaves nothing of a user or a project to find.
+    // `isolate` leaves nothing of a user or a project to find, either.
     settingSources: [],
-    plugins: [{ type: "local", path: MOD }],
     strictMcpConfig: true,
     verbatimPrompts: true,
     extraArgs: { "disable-slash-commands": null },
