@@ -22,7 +22,7 @@ export default (pi: ExtensionAPI) =>
         // as running and collapsed, and would lose its arguments.
         ctx.state[ON_SCREEN] ??= !ctx.executionStarted;
         const [prompt, line] =
-          name === "bash" ? ["$", args.command] : name === "codemode" ? ["❯", args.code] : [];
+          name === "bash" ? ["", args.command] : name === "codemode" ? ["❯", args.code] : [];
         const text = line?.trim?.() ? `${prompt} ${line.replace(/\s+/g, " ").trim()}` : name;
         return (
           draw(CALL, [args, theme, ctx], base?.renderCall) || {
