@@ -43,6 +43,7 @@
 
     # Mac App Store apps (requires being signed in to the App Store).
     masApps = {
+      "Amphetamine" = 937984704;
       "iA Writer" = 775737590;
       "KakaoTalk" = 869223134;
       "Telegram Lite" = 946399090;
