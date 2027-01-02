@@ -14,8 +14,12 @@
     ./modules/rex
   ];
 
-  # Node.js (LTS), which also provides npm and npx.
-  home.packages = [ pkgs.nodejs ];
+  home.packages = [
+    # Node.js (LTS), which also provides npm and npx.
+    pkgs.nodejs
+    # Mole (`mo`), which cleans up and optimizes macOS.
+    pkgs.mole-cleaner
+  ];
 
   # This value determines the Home Manager release that your configuration is
   # compatible with. This helps avoid breakage when a new Home Manager release
