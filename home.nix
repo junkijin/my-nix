@@ -15,9 +15,23 @@
   ];
 
   home.packages = [
-    # Node.js (LTS), which also provides npm and npx.
+    pkgs.git
+    pkgs.fzf
+    pkgs.ripgrep
+
     pkgs.nodejs
-    # Mole (`mo`), which cleans up and optimizes macOS.
+    pkgs.zig
+
+    pkgs.nixd
+    pkgs.zls
+    pkgs.vtsls
+    pkgs.tailwindcss-language-server
+
+    pkgs.stylua
+    pkgs.nixfmt
+    pkgs.oxfmt
+    pkgs.prettier
+
     pkgs.mole-cleaner
   ];
 
