@@ -25,7 +25,7 @@
   nixpkgs.hostPlatform = "aarch64-darwin";
 
   # Set user
-  users.users.junkijin = {
+  users.users."junkijin" = {
     name = "junkijin";
     home = "/Users/junkijin";
   };
