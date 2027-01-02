@@ -22,11 +22,6 @@ let
   '';
 in
 {
-  # Claude Code CLI, for `claude setup-token`, which makes the token that the
-  # claude-agent-sdk extension needs.
-  # Unfree; allowed in configuration.nix.
-  home.packages = [ pkgs.claude-code ];
-
   programs.pi-coding-agent = {
     enable = true;
 
